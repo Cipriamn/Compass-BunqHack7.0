@@ -1,0 +1,204 @@
+"""Transaction and planned-expense tools."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from sqlmodel import select
+
+from ..models import (
+    Bucket,
+    BucketCategory,
+    PlannedExpense,
+    Transaction,
+    TransactionSource,
+)
+from ..schemas import BucketRead, PlannedExpenseRead, TransactionRead
+from ..services import (
+    categorization_service,
+    transaction_service,
+    trip_service,
+)
+from ._common import err, ok, open_session, require_trip, to_decimal
+
+
+def add_planned_expense(
+    trip_id: int,
+    title: str,
+    amount: float | str,
+    category: str = "other",
+    currency: str = "EUR",
+    is_paid: bool = False,
+    note: str | None = None,
+) -> dict[str, Any]:
+    """Add a planned (future) expense to a trip."""
+    value = to_decimal(amount)
+    if value is None or value <= 0:
+        return err("validation_error", "amount must be positive")
+    try:
+        cat = BucketCategory(category.lower())
+    except ValueError:
+        return err("validation_error", f"unknown category: {category}")
+    with open_session() as session:
+        trip = require_trip(session, trip_id)
+        if not trip:
+            return err("not_found", f"trip {trip_id} not found")
+        expense = PlannedExpense(
+            trip_id=trip.id,  # type: ignore[arg-type]
+            title=title,
+            amount=value.quantize(Decimal("0.01")),
+            currency=currency.upper(),
+            category=cat,
+            is_paid=is_paid,
+            note=note,
+        )
+        session.add(expense)
+        session.flush()
+        return ok({"planned_expense": PlannedExpenseRead.model_validate(expense).model_dump(mode="json")})
+
+
+def add_manual_transaction(
+    trip_id: int,
+    amount: float | str,
+    description: str | None = None,
+    merchant: str | None = None,
+    category: str | None = None,
+    currency: str = "EUR",
+) -> dict[str, Any]:
+    """Record a manual transaction (positive = incoming, negative = outgoing)."""
+    value = to_decimal(amount)
+    if value is None:
+        return err("validation_error", "amount must be numeric")
+    with open_session() as session:
+        trip = require_trip(session, trip_id)
+        if not trip:
+            return err("not_found", f"trip {trip_id} not found")
+        cat: BucketCategory | None = None
+        if category:
+            try:
+                cat = BucketCategory(category.lower())
+            except ValueError:
+                return err("validation_error", f"unknown category: {category}")
+        tx = transaction_service.add_manual_transaction(
+            session,
+            trip,
+            amount=value.quantize(Decimal("0.01")),
+            currency=currency,
+            description=description,
+            merchant=merchant,
+            category=cat,
+        )
+        return ok({"transaction": TransactionRead.model_validate(tx).model_dump(mode="json")})
+
+
+def split_transaction(trip_id: int, transaction_id: int, with_names: list[str]) -> dict[str, Any]:
+    """Record that a transaction is being split with others.
+
+    Updates ``split_share`` on the transaction so the bucket roll-up only
+    subtracts the caller's share.
+    """
+    with open_session() as session:
+        trip = require_trip(session, trip_id)
+        if not trip:
+            return err("not_found", f"trip {trip_id} not found")
+        tx = session.exec(
+            select(Transaction).where(
+                Transaction.id == transaction_id, Transaction.trip_id == trip.id
+            )
+        ).first()
+        if not tx:
+            return err("not_found", f"transaction {transaction_id} not found")
+        try:
+            updated = transaction_service.split_transaction(session, tx, with_names)
+        except ValueError as exc:
+            return err("validation_error", str(exc))
+        return ok({"transaction": TransactionRead.model_validate(updated).model_dump(mode="json")})
+
+
+def afford_check(
+    trip_id: int,
+    amount: float | str,
+    category: str | None = None,
+    description: str | None = None,
+) -> dict[str, Any]:
+    """Tell the user whether a hypothetical spend fits the budget.
+
+    Returns: ``can_afford`` (bool), ``reason``, current bucket/remaining,
+    projected daily safe spend after the purchase.
+    """
+    value = to_decimal(amount)
+    if value is None or value <= 0:
+        return err("validation_error", "amount must be a positive number")
+    with open_session() as session:
+        trip = require_trip(session, trip_id)
+        if not trip:
+            return err("not_found", f"trip {trip_id} not found")
+        cat: BucketCategory
+        if category:
+            try:
+                cat = BucketCategory(category.lower())
+            except ValueError:
+                return err("validation_error", f"unknown category: {category}")
+        else:
+            cat = categorization_service.categorize(description, None)
+        dashboard = trip_service.build_dashboard(session, trip)
+        bucket = next(
+            (b for b in dashboard.buckets if b.bucket.category == cat),
+            None,
+        )
+        bucket_remaining = bucket.remaining if bucket else Decimal("0.00")
+        projected_bucket = (bucket_remaining - value).quantize(Decimal("0.01"))
+        projected_total = (dashboard.total_remaining - value).quantize(Decimal("0.01"))
+        can_afford = projected_total >= Decimal("0") and projected_bucket >= Decimal("-" + str(value) if not bucket else "0")
+        reason: str
+        if not bucket:
+            reason = f"no bucket for category {cat.value}; counted against total only"
+        elif projected_bucket < 0:
+            reason = f"bucket {bucket.bucket.name} would be over by {abs(projected_bucket)}"
+        elif projected_total < 0:
+            reason = "total trip budget would be exceeded"
+        else:
+            reason = "fits within bucket and total remaining"
+        daily = trip_service.daily_safe_spend(trip, projected_total)
+        return ok(
+            {
+                "can_afford": can_afford and (projected_bucket >= 0 if bucket else True),
+                "reason": reason,
+                "category": cat.value,
+                "bucket": BucketRead.model_validate(bucket.bucket).model_dump(mode="json") if bucket else None,
+                "bucket_remaining_after": float(projected_bucket),
+                "total_remaining_after": float(projected_total),
+                "projected_daily_safe_spend": float(daily) if daily is not None else None,
+            }
+        )
+
+
+def simulate_spend(
+    trip_id: int, amount: float | str, category: str | None = None
+) -> dict[str, Any]:
+    """Show what the dashboard would look like after a hypothetical spend.
+
+    Non-mutating — never writes to the DB.
+    """
+    return afford_check(trip_id, amount, category=category)
+
+
+def daily_safe_spend(trip_id: int) -> dict[str, Any]:
+    """Return the current daily safe-spend for the trip."""
+    with open_session() as session:
+        trip = require_trip(session, trip_id)
+        if not trip:
+            return err("not_found", f"trip {trip_id} not found")
+        dashboard = trip_service.build_dashboard(session, trip)
+        return ok(
+            {
+                "daily_safe_spend": float(dashboard.daily_safe_spend)
+                if dashboard.daily_safe_spend is not None
+                else None,
+                "days_left": dashboard.days_left,
+                "total_remaining": float(dashboard.total_remaining),
+                "currency": trip.currency,
+            }
+        )

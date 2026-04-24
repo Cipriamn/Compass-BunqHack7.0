@@ -1,0 +1,35 @@
+version: "3.9"
+
+services:
+  backend:
+    build:
+      context: ./backend
+    image: trip-planner-backend:latest
+    environment:
+      - BUNQ_API_KEY=${BUNQ_API_KEY:-}
+      - BUNQ_ENVIRONMENT=${BUNQ_ENVIRONMENT:-SANDBOX}
+      - BUNQ_DEVICE_DESCRIPTION=${BUNQ_DEVICE_DESCRIPTION:-trip-planner-dev}
+      - DATABASE_URL=${DATABASE_URL:-sqlite:////data/trip_planner.db}
+      - UPLOAD_DIR=/data/uploads
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:5173}
+      - AGENT_PROVIDER=${AGENT_PROVIDER:-rules}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+    volumes:
+      - trip_data:/data
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+    image: trip-planner-frontend:latest
+    environment:
+      - VITE_API_BASE=http://localhost:8000
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  trip_data:

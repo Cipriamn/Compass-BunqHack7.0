@@ -1,0 +1,97 @@
+"""Tests for merchant categorisation + bucket spend roll-up + bunq sync."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from app.models import BucketCategory, SpendingStyle, Trip
+from app.services import budget_service, categorization_service, transaction_service
+
+
+def test_categorize_food_merchants():
+    assert categorization_service.categorize("Lunch at Tapas 24", None) == BucketCategory.FOOD
+    assert categorization_service.categorize(None, "Cafe Blanca") == BucketCategory.FOOD
+
+
+def test_categorize_transport_and_activities():
+    assert categorization_service.categorize("Uber ride", None) == BucketCategory.TRANSPORT
+    assert categorization_service.categorize("Sagrada Familia Tickets", None) == BucketCategory.ACTIVITIES
+
+
+def test_categorize_fallback_to_other():
+    assert categorization_service.categorize("Mystery thing", None) == BucketCategory.OTHER
+
+
+def _setup_trip_with_buckets(session, budget: str = "1000.00") -> Trip:
+    trip = Trip(
+        name="Barcelona",
+        destination="Barcelona",
+        total_budget=Decimal(budget),
+        currency="EUR",
+        spending_style=SpendingStyle.BALANCED,
+    )
+    session.add(trip)
+    session.flush()
+    budget_service.build_buckets_for_trip(session, trip)
+    return trip
+
+
+def test_add_manual_transaction_deducts_from_bucket(db_session):
+    trip = _setup_trip_with_buckets(db_session)
+    transaction_service.add_manual_transaction(
+        db_session,
+        trip,
+        amount=Decimal("-25.00"),
+        currency="EUR",
+        description="Dinner at Tapas 24",
+        merchant="Tapas 24",
+        occurred_at=datetime.now(tz=timezone.utc),
+    )
+    totals = transaction_service.spent_per_bucket(db_session, trip)
+    assert totals[BucketCategory.FOOD] == Decimal("25.00")
+    assert totals[BucketCategory.OTHER] == Decimal("0.00")
+
+
+def test_split_transaction_reduces_share(db_session):
+    trip = _setup_trip_with_buckets(db_session)
+    tx = transaction_service.add_manual_transaction(
+        db_session,
+        trip,
+        amount=Decimal("-60.00"),
+        currency="EUR",
+        description="Dinner split",
+        merchant="Tapas 24",
+    )
+    transaction_service.split_transaction(db_session, tx, ["Alex", "Sam"])
+    totals = transaction_service.spent_per_bucket(db_session, trip)
+    # 60 / 3 = 20 each → user's share = 20
+    assert totals[BucketCategory.FOOD] == Decimal("20.00")
+
+
+def test_simulate_transactions_respect_seed(db_session):
+    trip = _setup_trip_with_buckets(db_session)
+    a = transaction_service.simulate_transactions(db_session, trip, count=5, seed=1)
+    b = transaction_service.simulate_transactions(db_session, trip, count=5, seed=1)
+    # Same seed → same amounts + merchants (different ids since two sets persisted)
+    assert [x.amount for x in a] == [x.amount for x in b]
+    assert [x.merchant_name for x in a] == [x.merchant_name for x in b]
+
+
+def test_sync_from_mock_bunq_populates_transactions(db_session):
+    from app.integrations.bunq_mock_client import BunqMockClient
+
+    trip = _setup_trip_with_buckets(db_session)
+    trip.bunq_account_id = 1001
+    db_session.add(trip)
+    db_session.flush()
+
+    created = transaction_service.ingest_from_bunq(
+        db_session, trip, BunqMockClient(), limit=50
+    )
+    assert len(created) >= 5
+    # Idempotent second call inserts nothing.
+    created_again = transaction_service.ingest_from_bunq(
+        db_session, trip, BunqMockClient(), limit=50
+    )
+    assert created_again == []

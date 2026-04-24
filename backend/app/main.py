@@ -1,0 +1,77 @@
+"""FastAPI entrypoint for bunq Trip Planner.
+
+Run locally:
+    uvicorn app.main:app --reload --app-dir backend
+
+Production:
+    uvicorn app.main:app --host 0.0.0.0 --port 8000
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from .config import get_settings
+from .database import init_db
+from .routers import agent, bunq, transactions, trips, uploads
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(name)s | %(message)s")
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):  # noqa: ARG001
+    init_db()
+    settings = get_settings()
+    settings.upload_dir.mkdir(parents=True, exist_ok=True)
+    mode = "mock" if not settings.has_bunq_credentials() else "real"
+    logger.info(
+        "bunq Trip Planner booted | env=%s | bunq=%s | agent=%s",
+        settings.bunq_environment.value,
+        mode,
+        settings.agent_provider.value,
+    )
+    yield
+
+
+app = FastAPI(
+    title="bunq Trip Planner",
+    version="0.1.0",
+    description=(
+        "Hackathon prototype. Backend orchestrating the trip planner agent, "
+        "budget buckets, transactions, and safe bunq Sandbox integration."
+    ),
+    lifespan=lifespan,
+)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().cors_origins_list(),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(trips.router)
+app.include_router(transactions.router)
+app.include_router(agent.router)
+app.include_router(uploads.router)
+app.include_router(bunq.router)
+app.include_router(bunq.location_router)
+
+
+@app.get("/api/health")
+def health() -> dict:
+    settings = get_settings()
+    return {
+        "ok": True,
+        "app": settings.app_name,
+        "bunq_mode": "mock" if not settings.has_bunq_credentials() else "real",
+        "agent_provider": settings.agent_provider.value,
+        "environment": settings.bunq_environment.value,
+    }
