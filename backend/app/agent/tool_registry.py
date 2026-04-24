@@ -46,6 +46,12 @@ _SPECS: list[ToolSpec] = [
     ToolSpec("bunq_recent_payments", "List recent bunq payments.", bunq_tools.bunq_recent_payments),
     ToolSpec("bunq_link_account", "Link a bunq account to the trip.", bunq_tools.bunq_link_account),
     ToolSpec("bunq_sync_trip_transactions", "Pull bunq payments into the trip.", bunq_tools.bunq_sync_trip_transactions),
+    # Sandbox-only demo helper
+    ToolSpec(
+        "bunq_sandbox_topup",
+        "Request up to EUR 500 from the Sandbox sugar daddy.",
+        bunq_tools.bunq_sandbox_topup,
+    ),
 ]
 
 

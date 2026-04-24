@@ -6,6 +6,7 @@ These wrap :mod:`integrations.bunq_client`. All results are redacted
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict
 from decimal import Decimal
 from typing import Any
@@ -14,7 +15,9 @@ from ..integrations import BunqClientProtocol, get_bunq_client
 from ..integrations.bunq_client import BunqIntegrationError
 from ..schemas import TransactionRead
 from ..services import transaction_service, trip_service
-from ._common import err, ok, open_session, require_trip
+from ._common import err, ok, open_session, require_trip, to_decimal
+
+logger = logging.getLogger(__name__)
 
 
 def _client() -> BunqClientProtocol:
@@ -80,6 +83,43 @@ def bunq_link_account(trip_id: int, account_id: int) -> dict[str, Any]:
                 "bunq_account": _account_dict(account),
             }
         )
+
+
+def bunq_sandbox_topup(account_id: int, amount: float | str = 500.0) -> dict[str, Any]:
+    """Request money from the Sandbox sugar daddy (``sugardaddy@bunq.com``).
+
+    Sandbox-only demo helper. The fake counterparty auto-accepts up to
+    **EUR 500 per request**; split larger requests into multiple calls.
+    Does not execute any real payment — just credits the sandbox
+    account with play money.
+    """
+    value = to_decimal(amount)
+    if value is None or value <= 0:
+        return err("validation_error", "amount must be > 0.")
+    if value > Decimal("500.00"):
+        return err(
+            "validation_error",
+            "sugar daddy accepts max EUR 500 per request; call again for more.",
+        )
+    logger.info(
+        "[sugar-daddy] requesting %s EUR → account %s via %s client…",
+        value,
+        account_id,
+        getattr(_client(), "mode", "?"),
+    )
+    try:
+        result = _client().request_sandbox_topup(int(account_id), value)
+    except BunqIntegrationError as exc:
+        logger.warning(
+            "[sugar-daddy] failed (%s): %s", exc.code, exc.message
+        )
+        return err(exc.code, exc.message, exc.details)
+    logger.info(
+        "[sugar-daddy] ✓ accepted request_id=%s amount=%s",
+        result.get("request_id"),
+        result.get("amount"),
+    )
+    return ok(result)
 
 
 def bunq_sync_trip_transactions(trip_id: int, limit: int = 50) -> dict[str, Any]:

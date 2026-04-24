@@ -72,13 +72,38 @@ Open http://localhost:5173.
 
 ```bash
 cp .env.example backend/.env
-# Paste a Sandbox API key (developer.bunq.com or
-# curl -X POST https://public-api.sandbox.bunq.com/v1/sandbox-user-person)
+# Either paste a Sandbox API key, or leave BUNQ_API_KEY empty —
+# the startup hook will provision a fresh sandbox user on first boot
+# and write the new key back into backend/.env for you.
 uvicorn app.main:app --reload --app-dir backend
 ```
 
-The first live call caches the SDK's `ApiContext` to
-`./.bunq_sandbox_context.conf` — git-ignored.
+On startup the backend:
+1. Restores the cached `ApiContext` from
+   `./.bunq_sandbox_context.conf` if present (git-ignored).
+2. Otherwise, tries `ApiContext.create(...)` with the current key.
+3. If both fail (or no key is set), POSTs
+   `https://public-api.sandbox.bunq.com/v1/sandbox-user-person` to get
+   a fresh sandbox user and writes the new API key back into
+   `backend/.env`.
+4. Immediately after provisioning, asks the **sandbox sugar daddy**
+   (`sugardaddy@bunq.com`) for **EUR 500** via a `RequestInquiry` so
+   the brand-new account isn't empty. Sandbox auto-accepts up to 500
+   EUR per request.
+
+Sandbox only — the hook never runs against production, and disables
+itself with `BUNQ_AUTO_PROVISION_SANDBOX=false`.
+
+#### Top up any time
+
+| Surface | How |
+|---|---|
+| Chat agent | "Top up my account with €500" → `bunq_sandbox_topup` tool |
+| REST | `POST /api/bunq/accounts/{account_id}/sandbox_topup?amount=500` |
+| Python | `bunq_tools.bunq_sandbox_topup(account_id, 500)` |
+
+All three cap at **EUR 500 per request** (the documented sandbox
+limit); call again for larger sums.
 
 ### With Docker Compose
 
@@ -177,11 +202,22 @@ src/
 
 The planner is **provider-pluggable** (`AGENT_PROVIDER` env var):
 
-| Provider    | Behaviour                                                    |
-|-------------|--------------------------------------------------------------|
-| `rules`     | Regex + keyword extraction. Zero API keys. **Default.**      |
-| `anthropic` | Placeholder — wire your own `PlannerAgent` subclass.         |
-| `openai`    | Same.                                                        |
+| Provider    | Behaviour                                                                                      |
+|-------------|------------------------------------------------------------------------------------------------|
+| `rules`     | Regex + keyword extraction. Zero API keys. **Default.**                                        |
+| `anthropic` | Claude **Haiku 4.5** via the Anthropic SDK — structured tool use, prompt-cached system prompt. |
+| `openai`    | Placeholder — falls back to `rules`.                                                           |
+
+**To enable Claude**, drop your key into `backend/.env`:
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...
+AGENT_PROVIDER=anthropic
+```
+
+The SDK picks up the key on the next backend restart. The `anthropic`
+agent automatically falls back to the rule-based extractor on any API
+error (missing key, rate-limit, bad request) so the chat never hangs.
 
 Every extracted fact is applied through a **typed tool function** in
 `backend/app/tools/`, so the chat response's `actions: [{tool, result}]`

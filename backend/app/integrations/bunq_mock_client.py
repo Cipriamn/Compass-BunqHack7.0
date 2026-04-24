@@ -126,6 +126,66 @@ class BunqMockClient:
             raise BunqIntegrationError("not_found", f"mock account {account_id} not found")
         return list(payments[:limit])
 
+    def request_sandbox_topup(
+        self,
+        account_id: int,
+        amount: Decimal = Decimal("500.00"),
+    ) -> dict[str, Any]:
+        """Mocked sugar daddy — credits the account in the in-memory ledger.
+
+        Emulates the real Sandbox behaviour (max 500 per request, instant
+        acceptance) so the rest of the app can exercise the same code
+        path without any bunq credentials.
+        """
+        if amount <= 0 or amount > Decimal("500.00"):
+            raise BunqIntegrationError(
+                "validation_error",
+                "sugar daddy limit is 0 < amount ≤ 500 EUR per request.",
+            )
+        target = None
+        for account in self._accounts:
+            if account.id == account_id:
+                target = account
+                break
+        if target is None:
+            raise BunqIntegrationError(
+                "not_found", f"mock account {account_id} not found"
+            )
+        # Mutate the account's balance + record an incoming payment.
+        new_balance = (target.balance + amount).quantize(Decimal("0.01"))
+        self._accounts = [
+            AccountDTO(
+                id=a.id,
+                description=a.description,
+                currency=a.currency,
+                balance=new_balance if a.id == account_id else a.balance,
+                status=a.status,
+                type=a.type,
+                iban_masked=a.iban_masked,
+            )
+            for a in self._accounts
+        ]
+        now = datetime.now(tz=timezone.utc)
+        topup = PaymentDTO(
+            id=999_000 + len(self._payments[account_id]) + 1,
+            occurred_at=now,
+            amount=amount,
+            currency="EUR",
+            description="Sandbox top-up (sugar daddy, mock)",
+            merchant_name="sugardaddy@bunq.com",
+            counterparty_iban_masked=None,
+            direction="incoming",
+        )
+        self.add_payment(account_id, topup)
+        return {
+            "request_id": topup.id,
+            "amount": f"{amount:.2f}",
+            "currency": "EUR",
+            "counterparty": "sugardaddy@bunq.com",
+            "status": "ACCEPTED",
+            "mode": self.mode,
+        }
+
     # --- extras -------------------------------------------------------
 
     def add_payment(self, account_id: int, payment: PaymentDTO) -> None:

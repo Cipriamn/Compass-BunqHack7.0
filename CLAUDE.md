@@ -1,0 +1,220 @@
+# CLAUDE.md
+
+Guidance for the next Claude/developer working on this repo. This is
+the meta-knowledge file — things that *aren't* obvious from reading the
+source or `README.md`.
+
+## Project shape
+
+**bunq Trip Planner** — hackathon prototype.
+- `backend/` — FastAPI + SQLModel + SQLite. Rule-based agent by default,
+  optional Claude-Haiku-4.5 via `AGENT_PROVIDER=anthropic`.
+- `frontend/` — React 18 + Vite + TS + Tailwind + React Query + Zustand.
+- `docker-compose.yml` wires both.
+- Deployed as `main` on `git@github.com:Cipriamn/BunqHackathon` (via
+  `ssh://git@ssh.github.com:443/...` — see Environment quirks).
+
+## Quick commands
+
+```bash
+# From repo root
+cd backend && pip install -r requirements.txt
+cd frontend && npm install
+
+# Tests (31 passing as of the last commit)
+cd backend && python -m pytest -q
+
+# Backend — always from /workspaces/prr/backend so relative paths
+# (./trip_planner.db, ./.bunq_sandbox_context.conf) resolve correctly
+cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+# Frontend (Vite proxies /api → :8000)
+cd frontend && npm run dev -- --host 0.0.0.0 --port 5173
+
+# Type-check + bundle without running
+cd frontend && npx tsc --noEmit && npm run build
+```
+
+**Stop stale servers before restarting** — uvicorn sometimes leaves
+zombie workers that hold the SQLite DB open in exclusive mode, which
+causes `sqlite3.OperationalError: attempt to write a readonly database`
+on the next boot:
+
+```bash
+pkill -9 -f 'uvicorn app.main' ; pkill -9 -f 'vite'
+ps aux | grep -E 'uvicorn|vite' | grep -v grep || echo clean
+```
+
+## Architecture highlights
+
+### bunq integration is **protocol-based** (`BunqClientProtocol`)
+
+Every bunq call routes through `backend/app/integrations/`. Exactly one
+module (`bunq_client.py`) imports `bunq.sdk.*`. The factory
+`get_bunq_client()` returns `BunqRealClient` when `BUNQ_API_KEY` is set,
+otherwise `BunqMockClient` — which mimics the same shape (accounts,
+payments, sugar-daddy top-up) so demos work with zero credentials.
+
+**Never add a second place that imports `bunq.sdk.*`.** If a tool needs
+a new endpoint, extend the protocol + both implementations.
+
+### Agent layer is **provider-pluggable**, rules-by-default
+
+Both `PlannerAgent` (rules) and `AnthropicPlannerAgent` (Claude) return
+the same `AgentTurn(reply, actions, checklist, extracted)`. The route
+handler doesn't care which one runs. The LLM agent **falls back to
+rules** on any `anthropic.APIError` / missing key / ImportError so a
+flaky provider never deadlocks a chat.
+
+**When adding capabilities, add them as typed tool functions in
+`backend/app/tools/`.** Both agents dispatch through the same functions,
+and `tool_registry.py` exposes them via name → callable.
+
+### Tool envelope contract
+
+Every tool returns either:
+
+```python
+{"ok": True, "data": {...}}
+# or
+{"ok": False, "error_code": "validation_error" | "not_found" | ..., "message": "...", "details": {}}
+```
+
+Never leak raw SDK exceptions. Map them in `BunqClient._map_exc` or the
+tool wrapper.
+
+### Redaction
+
+Anything user-facing or log-facing that might contain an IBAN or API
+key runs through `redact_iban()` / `redact_text()` in
+`integrations/bunq_client.py`. Don't bypass it in new code paths.
+
+### Bootstrap hook (`app/bootstrap.py`)
+
+Sandbox-only. Runs in FastAPI lifespan. Order:
+1. Restore `.bunq_sandbox_context.conf` + refresh session.
+2. Try `ApiContext.create()` with current key.
+3. On failure, `POST /v1/sandbox-user-person` → write new key to
+   `backend/.env` (atomic temp+rename, preserves other entries).
+4. Immediately fire `RequestInquiry` to `sugardaddy@bunq.com` for €500.
+
+Tests disable via `BUNQ_AUTO_PROVISION_SANDBOX=false` (set in the
+autouse fixture). Never ship a test that could hit the live endpoint.
+
+## Gotchas & lessons learned (the expensive ones)
+
+### SQLModel / SQLAlchemy 2.x — don't use `from __future__ import annotations` in `models.py`
+
+SQLModel 0.0.x needs **runtime** introspection of type hints to wire
+SQLAlchemy relationships. `from __future__ import annotations`
+stringifies everything, which breaks generics like `list["Bucket"]`:
+
+> `expression "relationship("list['Bucket']")" seems to be using a
+> generic class as the argument to relationship()`
+
+`backend/app/models.py` intentionally uses `Optional[int]` / `List["X"]`
+from `typing` instead. Don't "modernise" it.
+
+### SQLite + multiple sessions per request = `database is locked`
+
+The chat route holds a request-scoped session *and* the tool layer
+opens its own short-lived sessions (`tools/_common.open_session()`).
+SQLite's default journal mode plus SQLAlchemy's write-lock semantics
+deadlock on the second writer.
+
+Two fixes in place, both required:
+1. **WAL mode** in `app/database.py` — `PRAGMA journal_mode=WAL` +
+   `busy_timeout=5000` attached via `event.listen("connect")`.
+2. **Commit before the agent runs** — `app/routers/agent.py` calls
+   `session.commit()` before `agent.respond(...)`, releasing the
+   write-lock for the agent's tool calls. Then `session.refresh(trip)`
+   picks up the tool-committed changes.
+
+If you rearrange the chat handler, preserve both.
+
+### Rule-extractor regex pitfalls (don't regress these)
+
+These bit me — the tests pin the fixes:
+
+- **`_extract_budget`**: alternation matters. Plain-integer branch must
+  match the full digit run, or `"1200"` gets truncated to `"120"` and
+  `"2026"` becomes `"202"`. Year-like 4-digit numbers (1900–2100)
+  without a currency token must be skipped.
+- **`_extract_spending_style`**: the word "budget" appears in "Total
+  budget 1200 EUR". The `SpendingStyle.BUDGET` match requires an
+  explicit phrase — `budget (style|trip|travel|mode)` or
+  `cheap(ly)?`/`backpack*`/`shoestring`/`frugal`. `balanced` and
+  `comfortable` are checked first.
+- **`_extract_companions`**: `re.IGNORECASE` preserves the original
+  case in `m.group(1)`. Must lowercase before comparing to literals
+  (`"Solo".lower() == "solo"`).
+- **Destination extraction**: the bare patterns miss arrows
+  (`Amsterdam → Barcelona`) and lowercase filename tokens. We added
+  arrow-prefix patterns and title-case the filename-derived text in
+  `services/multimodal_service.py`.
+
+### Checklist mutation — `set_item` **mutates in place**
+
+It was briefly immutable-style (returned a new `Checklist`); the
+planner agent called `cl.set_item(checklist, ...)` without reassigning
+and the checklist stayed empty. Fixed to mutate + return for chaining.
+Don't "purify" it.
+
+### `load_checklist` — empty items means fresh
+
+`AgentSession.checklist_json` defaults to `'{"items": []}'`. If
+`load_checklist` trusts that empty list, the agent never sees the
+canonical items. The current implementation seeds `initial_checklist()`
+whenever items is empty. Don't remove that guard.
+
+### Agent provider resolution caches the client
+
+`get_planner_agent()` memoises the first-picked agent. If you toggle
+`AGENT_PROVIDER` at runtime, call `reset_planner_agent()` or restart.
+Tests exercise this via `reload_settings()` and the autouse env
+fixture.
+
+### Haiku 4.5 + prompt caching
+
+Haiku 4.5's minimum cacheable prefix is **4096 tokens**. Our system
+prompt is shorter, so caching silently doesn't activate — that's fine,
+the wiring is in place for when the prompt grows. Check
+`response.usage.cache_read_input_tokens` to verify hits.
+
+## Environment quirks
+
+- **GitHub SSH on port 22 is blocked** in this devcontainer. Remote
+  URL must be `ssh://git@ssh.github.com:443/Cipriamn/BunqHackathon.git`
+  — not `git@github.com:...`.
+- **Git identity is already set globally** (`Cipriamn /
+  nitipir.ciprian@gmail.com`). Do not touch `git config`.
+- **Never force-push to `main`**. Pushes target `fresh:main`.
+- Python 3.11 via devcontainer; Node 24; npm 11.
+- FastAPI lifespan runs on TestClient startup only when used as a
+  context manager. Current tests use `TestClient(app)` without
+  `with ...`, so lifespan hooks **don't** fire in tests. The
+  conftest fixture sets `BUNQ_AUTO_PROVISION_SANDBOX=false` anyway as
+  belt-and-suspenders.
+
+## Branch layout
+
+- `fresh` (tracked as `origin/main`) — the trip planner project.
+- `main` (local only) — devcontainer baseline commit before the
+  project was added. Safe to delete when it's in the way.
+- `feature/finn-shield-prototype` — unrelated earlier work from a
+  different task. Keep separate; do not merge into `main`.
+
+## Don't do this
+
+- Don't hard-code `"claude-sonnet-4-5"` or older model IDs. Haiku 4.5
+  (`claude-haiku-4-5`) is the deliberate default — fast + cheap for
+  extraction.
+- Don't call `Payment.create` or `DraftPayment.create`. The bunq
+  integration is strictly read-only plus the sugar-daddy
+  `RequestInquiry` (which is request-money, not send-money, and is
+  Sandbox-only).
+- Don't skip hooks with `--no-verify` on git commits.
+- Don't `rm -rf` uvicorn-held SQLite files to "fix" locks — `pkill -9
+  uvicorn` first, then clean.
+- Don't import `bunq.sdk.*` outside `backend/app/integrations/`.
+- Don't add `from __future__ import annotations` to `app/models.py`.

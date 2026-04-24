@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .bootstrap import ensure_bunq_sandbox_key
 from .config import get_settings
 from .database import init_db
 from .routers import agent, bunq, transactions, trips, uploads
@@ -28,6 +29,9 @@ async def lifespan(app: FastAPI):  # noqa: ARG001
     init_db()
     settings = get_settings()
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
+    # Validate / auto-provision bunq Sandbox credentials. No-op outside
+    # sandbox and when BUNQ_AUTO_PROVISION_SANDBOX=false.
+    settings = ensure_bunq_sandbox_key(settings)
     mode = "mock" if not settings.has_bunq_credentials() else "real"
     logger.info(
         "bunq Trip Planner booted | env=%s | bunq=%s | agent=%s",

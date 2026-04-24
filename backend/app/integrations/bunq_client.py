@@ -104,6 +104,9 @@ class BunqClientProtocol(Protocol):
     def list_accounts(self) -> list[AccountDTO]: ...
     def get_account(self, account_id: int) -> AccountDTO: ...
     def list_payments(self, account_id: int, limit: int = 50) -> list[PaymentDTO]: ...
+    def request_sandbox_topup(
+        self, account_id: int, amount: Decimal = Decimal("500.00")
+    ) -> dict[str, Any]: ...
 
 
 # ---------------------------------------------------------------------------
@@ -145,6 +148,7 @@ class BunqRealClient:
                 from bunq.sdk.exception.unauthorized_exception import UnauthorizedException  # type: ignore
                 from bunq.sdk.http.pagination import Pagination  # type: ignore
                 from bunq.sdk.model.generated import endpoint  # type: ignore
+                from bunq.sdk.model.generated import object_ as bunq_objects  # type: ignore
             except Exception as exc:
                 raise BunqIntegrationError(
                     "sdk_unavailable",
@@ -163,6 +167,7 @@ class BunqRealClient:
                 "UnauthorizedException": UnauthorizedException,
                 "Pagination": Pagination,
                 "endpoint": endpoint,
+                "objects": bunq_objects,
             }
         return self._sdk
 
@@ -230,7 +235,7 @@ class BunqRealClient:
         self._ensure_session()
         sdk = self._modules()
         try:
-            response = sdk["endpoint"].MonetaryAccount.list()
+            response = sdk["endpoint"].MonetaryAccountApiObject.list()
         except sdk["ApiException"] as exc:
             raise self._map_exc(exc) from exc
         return [self._account_dto(a) for a in (response.value or [])]
@@ -239,7 +244,7 @@ class BunqRealClient:
         self._ensure_session()
         sdk = self._modules()
         try:
-            response = sdk["endpoint"].MonetaryAccount.get(account_id)
+            response = sdk["endpoint"].MonetaryAccountApiObject.get(account_id)
         except sdk["NotFoundException"] as exc:
             raise BunqIntegrationError("not_found", f"account {account_id} not found") from exc
         except sdk["ApiException"] as exc:
@@ -252,7 +257,7 @@ class BunqRealClient:
         pagination = sdk["Pagination"]()
         pagination.count = max(1, min(limit, 200))
         try:
-            response = sdk["endpoint"].Payment.list(
+            response = sdk["endpoint"].PaymentApiObject.list(
                 monetary_account_id=account_id, params=pagination.url_params_count_only
             )
         except sdk["NotFoundException"] as exc:
@@ -260,6 +265,62 @@ class BunqRealClient:
         except sdk["ApiException"] as exc:
             raise self._map_exc(exc) from exc
         return [self._payment_dto(p) for p in (response.value or [])]
+
+    # -- sugar daddy (Sandbox top-up) ------------------------------------
+
+    def request_sandbox_topup(
+        self, account_id: int, amount: Decimal = Decimal("500.00")
+    ) -> dict[str, Any]:
+        """Request money from the Sandbox ``sugardaddy@bunq.com`` account.
+
+        A purely Sandbox feature — in real bunq there is no such user.
+        The sandbox auto-accepts requests up to **EUR 500 per request**,
+        which is the documented limit. Credits the given monetary
+        account instantly.
+
+        See: https://doc.bunq.com/basics/sandbox (Sandbox → Sugar Daddy)
+        """
+        if self._settings.bunq_environment != BunqEnvironment.SANDBOX:
+            raise BunqIntegrationError(
+                "unsafe_environment",
+                "sugar-daddy top-up is only available on the bunq Sandbox.",
+            )
+        if amount <= 0:
+            raise BunqIntegrationError(
+                "validation_error", "top-up amount must be positive."
+            )
+        if amount > Decimal("500.00"):
+            raise BunqIntegrationError(
+                "validation_error",
+                "sugar daddy limit is EUR 500 per request — issue multiple calls for more.",
+            )
+        self._ensure_session()
+        sdk = self._modules()
+        objects = sdk["objects"]
+        try:
+            response = sdk["endpoint"].RequestInquiryApiObject.create(
+                amount_inquired=objects.AmountObject(f"{amount:.2f}", "EUR"),
+                counterparty_alias=objects.PointerObject(
+                    "EMAIL", "sugardaddy@bunq.com"
+                ),
+                description="Sandbox top-up (sugar daddy)",
+                allow_bunqme=False,
+                monetary_account_id=account_id,
+            )
+        except sdk["NotFoundException"] as exc:
+            raise BunqIntegrationError(
+                "not_found", f"account {account_id} not found"
+            ) from exc
+        except sdk["ApiException"] as exc:
+            raise self._map_exc(exc) from exc
+        return {
+            "request_id": int(getattr(response, "value", 0) or 0),
+            "amount": f"{amount:.2f}",
+            "currency": "EUR",
+            "counterparty": "sugardaddy@bunq.com",
+            "status": "ACCEPTED",
+            "mode": self.mode,
+        }
 
     # -- helpers ---------------------------------------------------------
 
@@ -297,6 +358,18 @@ class BunqRealClient:
             iban_masked=redact_iban(iban),
         )
 
+    def _parse_bunq_dt(self, value: Any) -> datetime:
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, str):
+            # bunq returns "2024-01-15 12:34:56.000000" — no T, no Z
+            for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S"):
+                try:
+                    return datetime.strptime(value, fmt).replace(tzinfo=timezone.utc)
+                except ValueError:
+                    pass
+        return datetime.now(tz=timezone.utc)
+
     def _payment_dto(self, payment: Any) -> PaymentDTO:
         amount = getattr(payment, "amount", None)
         counterparty = getattr(payment, "counterparty_alias", None)
@@ -310,7 +383,7 @@ class BunqRealClient:
             )
         return PaymentDTO(
             id=int(getattr(payment, "id_", 0) or 0),
-            occurred_at=getattr(payment, "created", None) or datetime.now(tz=timezone.utc),
+            occurred_at=self._parse_bunq_dt(getattr(payment, "created", None)),
             amount=value,
             currency=(amount.currency if amount else "EUR") or "EUR",
             description=getattr(payment, "description", None),
