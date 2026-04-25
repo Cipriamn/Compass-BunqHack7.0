@@ -99,7 +99,7 @@ def build_dashboard(session: Session, trip: Trip, *, today: date | None = None) 
     spent_map = transaction_service.spent_per_bucket(session, trip)
     bucket_summaries: list[BucketSummary] = []
     for bucket in buckets:
-        spent = spent_map.get(bucket.category, Decimal("0.00"))
+        spent = spent_map.get(bucket.id, Decimal("0.00"))
         remaining = (bucket.allocated - spent).quantize(Decimal("0.01"))
         pct = float((spent / bucket.allocated * 100) if bucket.allocated > 0 else 0)
         bucket_summaries.append(

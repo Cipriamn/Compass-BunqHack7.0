@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { MapPin } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDashboard, syncTransactions } from "../api/trips";
 import { ApiError } from "../api/client";
@@ -6,13 +7,14 @@ import type { BucketCategory, TripDashboard as Dashboard, Transaction } from "..
 import BucketEditor from "./BucketEditor";
 import PlannedExpenses from "./PlannedExpenses";
 import { useTripStore } from "../store/useTripStore";
+import { CategoryIcon } from "./Icon";
 
 interface Props {
   tripId: number;
 }
 
 const CATEGORY_COLOR: Record<BucketCategory, string> = {
-  food: "#FF6A00",
+  food: "#AAFF00",
   transport: "#438FFF",
   accommodation: "#40BF4A",
   activities: "#438FFF",
@@ -31,15 +33,6 @@ const CATEGORY_BG: Record<BucketCategory, string> = {
   other: "bg-white/10",
 };
 
-const CATEGORY_ICON: Record<BucketCategory, string> = {
-  food: "🍽",
-  transport: "🚆",
-  accommodation: "🏨",
-  activities: "🎟",
-  shopping: "🛍",
-  emergency: "🩺",
-  other: "✨",
-};
 
 export default function TripDashboard({ tripId }: Props) {
   const queryClient = useQueryClient();
@@ -62,6 +55,20 @@ export default function TripDashboard({ tripId }: Props) {
       .catch(() => {});
   }, [tripId, queryClient]);
 
+  useEffect(() => {
+    const scrollToSection = () => {
+      if (window.location.hash.includes("section=finances")) {
+        document.getElementById("finances-section")?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }
+    };
+    scrollToSection();
+    window.addEventListener("hashchange", scrollToSection);
+    return () => window.removeEventListener("hashchange", scrollToSection);
+  }, []);
+
   if (isLoading) {
     return (
       <div className="p-6 text-white/40 text-sm">Loading dashboard…</div>
@@ -82,8 +89,8 @@ export default function TripDashboard({ tripId }: Props) {
 
   const dashboard: Dashboard = data;
   const { trip, buckets } = dashboard;
-  const activeBuckets = buckets.filter((b) => Number(b.bucket.allocated) > 0);
-  const hasBuckets = activeBuckets.length > 0;
+  const activeBuckets = buckets;
+  const hasBuckets = buckets.length > 0;
 
   return (
     <div className="p-6 space-y-6">
@@ -94,7 +101,11 @@ export default function TripDashboard({ tripId }: Props) {
           <div className="text-sm text-white/40 mt-0.5">Budget Overview</div>
         </div>
         <div className="flex flex-wrap gap-1.5 justify-end">
-          {trip.destination && <span className="chip">📍 {trip.destination}</span>}
+          {trip.destination && (
+            <span className="chip flex items-center gap-1">
+              <MapPin className="h-3 w-3" aria-hidden /> {trip.destination}
+            </span>
+          )}
           {trip.start_date && trip.end_date && (
             <span className="chip">{trip.start_date} → {trip.end_date}</span>
           )}
@@ -151,16 +162,13 @@ export default function TripDashboard({ tripId }: Props) {
                 const pct = Math.min(100, Math.max(0, b.percent_spent));
                 const color = CATEGORY_COLOR[cat] ?? "#6B7280";
                 const bg = CATEGORY_BG[cat] ?? "bg-white/10";
-                const icon = CATEGORY_ICON[cat] ?? "✨";
                 const alert = pct >= 80;
                 return (
                   <div key={b.bucket.id} className="space-y-1.5">
                     <div className="flex items-center justify-between text-sm">
                       <div className="flex items-center gap-2">
-                        <span
-                          className={`w-7 h-7 rounded-lg ${bg} flex items-center justify-center text-base`}
-                        >
-                          {icon}
+                        <span className={`w-7 h-7 rounded-lg ${bg} flex items-center justify-center`}>
+                          <CategoryIcon category={cat} className="h-4 w-4" />
                         </span>
                         <span className="font-medium text-white">{b.bucket.name}</span>
                       </div>
@@ -246,23 +254,25 @@ export default function TripDashboard({ tripId }: Props) {
         </div>
       </div>
 
-      {/* Budget editor */}
-      {hasBuckets && (
-        <BucketEditor
-          tripId={tripId}
-          buckets={activeBuckets}
-          currency={trip.currency}
-          totalBudget={trip.total_budget ? Number(trip.total_budget) : undefined}
-          totalSpent={Number(dashboard.total_spent)}
-        />
-      )}
+      <div id="finances-section" className="space-y-6">
+        {/* Budget editor */}
+        {hasBuckets && (
+          <BucketEditor
+            tripId={tripId}
+            buckets={activeBuckets}
+            currency={trip.currency}
+            totalBudget={trip.total_budget ? Number(trip.total_budget) : 0}
+            totalSpent={Number(dashboard.total_spent)}
+          />
+        )}
 
-      {/* Planned expenses */}
-      <PlannedExpenses
-        tripId={tripId}
-        expenses={dashboard.planned_expenses}
-        currency={trip.currency}
-      />
+        {/* Planned expenses */}
+        <PlannedExpenses
+          tripId={tripId}
+          expenses={dashboard.planned_expenses}
+          currency={trip.currency}
+        />
+      </div>
     </div>
   );
 }
@@ -304,13 +314,12 @@ function RecentTransactions({
       </div>
       {transactions.slice(0, 6).map((tx) => {
         const cat = tx.category as BucketCategory;
-        const icon = CATEGORY_ICON[cat] ?? "✨";
         const bg = CATEGORY_BG[cat] ?? "bg-white/10";
         const isNeg = Number(tx.amount) < 0;
         return (
           <div key={tx.id} className="flex items-center gap-3">
-            <span className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center text-sm flex-shrink-0`}>
-              {icon}
+            <span className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center flex-shrink-0`}>
+              <CategoryIcon category={cat} className="h-4 w-4" />
             </span>
             <div className="flex-1 min-w-0">
               <div className="text-sm text-white truncate">

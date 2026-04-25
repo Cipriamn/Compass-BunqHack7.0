@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from typing import List
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -56,6 +57,7 @@ async def chat(
 
     extracted_parts: list[str] = []
     upload_summaries: list[dict] = []
+    image_paths: list[Path] = []
     last_upload_id: int | None = None
     for upload in files or []:
         stored = await uploads_router.handle_upload(
@@ -70,6 +72,8 @@ async def chat(
                 "kind": stored.kind,
             }
         )
+        if stored.mime_type and stored.mime_type.startswith("image/") and stored.stored_path:
+            image_paths.append(Path(stored.stored_path))
 
     user_payload = message.strip()
     if upload_summaries:
@@ -104,7 +108,7 @@ async def chat(
         (user_payload[:120] + "…") if len(user_payload) > 120 else user_payload,
         len(upload_summaries),
     )
-    turn = agent.respond(session, trip, user_payload, extra_text="\n".join(extracted_parts))
+    turn = agent.respond(session, trip, user_payload, extra_text="\n".join(extracted_parts), image_paths=image_paths)
     tool_names = [a.get("tool") for a in turn.actions]
     logger.info(
         "[chat] trip=%s tools_called=%s reply_chars=%d",

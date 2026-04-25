@@ -26,6 +26,8 @@ class StoredUpload:
     filename: str
     kind: str
     extracted_text: str
+    stored_path: str = ""
+    mime_type: str | None = None
 
 
 async def handle_upload(
@@ -65,6 +67,8 @@ async def handle_upload(
         filename=record.filename,
         kind=str(extracted.hints.get("kind", "unknown")),
         extracted_text=extracted.text,
+        stored_path=str(target),
+        mime_type=upload.content_type,
     )
 
 

@@ -31,7 +31,7 @@ from sqlmodel import Session
 from ..config import Settings, get_settings
 from ..models import Trip
 from ..schemas import Checklist
-from ..tools import budget_tools, transaction_tools, trip_tools
+from ..tools import budget_tools, search_tools, transaction_tools, trip_tools
 from . import agent_state, checklist as cl, extractors, memory as mem, prompts
 from .planner_agent import AgentTurn, PlannerAgent
 
@@ -73,7 +73,22 @@ Your job:
    Set `allocated` to 0 for anything the user hasn't mentioned; ask
    about unallocated amounts after building.
 
-4. Handle in-trip requests during the dashboard phase:
+4. When the user asks something that requires current real-world knowledge
+   (visa requirements, travel advisories, local costs, weather, attraction
+   info, currency rates), call `web_search` with a concise, specific query.
+   Summarise the results in your reply — do not paste raw URLs.
+
+5. When the user describes something they want to buy, shares a photo of an
+   item, or asks "is there something better/cheaper than X?":
+   - Call `find_better_options` with the item description, relevant category,
+     their remaining budget for that category, and the destination as location.
+   - Present 2–3 concrete alternatives from the results. Compare price, quality,
+     and fit for the trip type — do not just list raw search results.
+   - If their choice or question reveals a preference (e.g. prefers local over
+     tourist traps, avoids taxis, shops at markets), call `record_preference` to
+     note it so future recommendations can reflect it.
+
+6. Handle in-trip requests during the dashboard phase:
    - "Can I afford €X for Y?" → call `afford_check`.
    - "Move €X from A to B" → call `move_between_buckets`.
    - "Add a planned museum ticket for €25" → call `add_planned_expense`.
@@ -392,6 +407,98 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "web_search",
+        "description": (
+            "Search the web for current information to answer the user's question. "
+            "Use this when the user asks about visa requirements, travel advisories, "
+            "local tips, attraction prices, weather, currency rates, or anything that "
+            "needs up-to-date knowledge beyond what is stored in the trip record. "
+            "Do not search for things already known from the trip state."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "Concise, specific search query — e.g. "
+                        "'Tokyo visa requirements UK citizens 2025' or "
+                        "'best ramen neighborhoods Shibuya Tokyo'."
+                    ),
+                },
+                "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "default": 5,
+                    "description": "Number of results to return (default 5).",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "find_better_options",
+        "description": (
+            "Find cheaper or better alternatives for something the user wants to buy "
+            "or do — clothes, transport, tours, accommodation, activities, etc. "
+            "Call this when the user shares a photo or text of an item and asks for "
+            "options, or when you judge that better alternatives may exist within budget."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "item_description": {
+                    "type": "string",
+                    "description": "What the user wants to buy or do, e.g. 'canal boat tour', 'leather jacket', 'taxi to airport'.",
+                },
+                "category": {
+                    "type": "string",
+                    "enum": ["shopping", "transport", "accommodation", "activities", "tours", "food", "other"],
+                    "description": "Category of the item.",
+                    "default": "shopping",
+                },
+                "max_budget": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Maximum budget the user has for this item (in trip currency). Omit if unknown.",
+                },
+                "location": {
+                    "type": "string",
+                    "description": "City or destination where the user needs the item, e.g. 'Amsterdam'. Defaults to trip destination.",
+                },
+            },
+            "required": ["item_description"],
+        },
+    },
+    {
+        "name": "record_preference",
+        "description": (
+            "Record a user preference inferred from a purchase decision, stated choice, "
+            "or photo they shared. Preferences inform future recommendations — e.g. "
+            "'prefers local restaurants over tourist traps', 'wants budget transport'. "
+            "Call this when a decision clearly reveals a taste or style preference."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "description": "Broad category the preference belongs to: shopping, transport, food, accommodation, activities, general.",
+                },
+                "preference": {
+                    "type": "string",
+                    "description": "Short description of the preference, e.g. 'prefers local markets over chain stores'.",
+                },
+                "context": {
+                    "type": "string",
+                    "description": "Optional: what triggered this inference, e.g. 'chose canal boat over bus tour'.",
+                },
+            },
+            "required": ["category", "preference"],
+        },
+    },
+    {
         "name": "update_trip_notes",
         "description": (
             "Write or replace the agent's persistent notes about this trip. "
@@ -499,11 +606,13 @@ class AnthropicPlannerAgent:
         *,
         extra_text: str = "",
         today: date | None = None,
+        image_paths: list | None = None,
     ) -> AgentTurn:
         logger.info(
-            "AnthropicPlannerAgent.respond: has_key=%s trip_id=%s",
+            "AnthropicPlannerAgent.respond: has_key=%s trip_id=%s images=%d",
             self._settings.has_anthropic_credentials(),
             trip.id,
+            len(image_paths or []),
         )
         if not self._settings.has_anthropic_credentials():
             logger.warning("No ANTHROPIC_API_KEY — falling back to rule-based agent.")
@@ -512,7 +621,8 @@ class AnthropicPlannerAgent:
             )
         try:
             return self._respond_via_llm(
-                session, trip, user_text, extra_text=extra_text, today=today
+                session, trip, user_text, extra_text=extra_text, today=today,
+                image_paths=image_paths or [],
             )
         except Exception as exc:  # anthropic.APIError, RuntimeError, anything
             logger.warning(
@@ -535,6 +645,7 @@ class AnthropicPlannerAgent:
         *,
         extra_text: str,
         today: date | None,
+        image_paths: list | None = None,
     ) -> AgentTurn:
         import anthropic  # local import so module load without SDK still works
 
@@ -544,9 +655,14 @@ class AnthropicPlannerAgent:
         # Single user turn carrying the trip state + checklist + input.
         # No cross-turn history on purpose — checklist + trip state already
         # serve as durable memory across turns.
-        body = _build_user_turn(session, trip, checklist, user_text, extra_text)
+        text_body = _build_user_turn(session, trip, checklist, user_text, extra_text)
 
-        messages: list[dict[str, Any]] = [{"role": "user", "content": body}]
+        if image_paths:
+            content: Any = _build_vision_content(text_body, image_paths)
+        else:
+            content = text_body
+
+        messages: list[dict[str, Any]] = [{"role": "user", "content": content}]
         actions: list[dict[str, Any]] = []
         text_reply = ""
 
@@ -599,12 +715,41 @@ class AnthropicPlannerAgent:
                 )
             messages.append({"role": "user", "content": tool_results})
 
+        # If the model only emitted tool_use blocks (no natural-language text),
+        # force a wrap-up turn with tools disabled so the user actually gets a
+        # reply. Without this, the user keeps seeing the generic GREETING even
+        # though tools ran — looks like the agent is stuck in a loop.
+        if not text_reply and actions:
+            try:
+                wrap = client.messages.create(
+                    model=LLM_MODEL_ID,
+                    max_tokens=512,
+                    system=[{"type": "text", "text": SYSTEM_PROMPT}],
+                    messages=messages
+                    + [
+                        {
+                            "role": "user",
+                            "content": (
+                                "Summarise what you just did and ask the user "
+                                "for the next missing piece. One short paragraph."
+                            ),
+                        }
+                    ],
+                )
+                wrap_text = "\n".join(
+                    b.text for b in wrap.content if b.type == "text"
+                ).strip()
+                if wrap_text:
+                    text_reply = wrap_text
+            except Exception as exc:  # pragma: no cover — best-effort
+                logger.warning("Wrap-up call failed: %s", exc)
+
         # Pull tool-call side effects (separate session.commit()s) into view.
         session.refresh(trip)
         _sync_checklist(checklist, trip, actions)
         checklist = agent_state.save_checklist(session, trip, checklist)
 
-        reply = text_reply or prompts.GREETING
+        reply = text_reply or _summarise_actions(actions) or prompts.GREETING
         return AgentTurn(
             reply=reply,
             actions=actions,
@@ -618,6 +763,23 @@ class AnthropicPlannerAgent:
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
+
+
+def _summarise_actions(actions: list[dict[str, Any]]) -> str:
+    """Deterministic last-resort reply built from successful tool calls.
+
+    Used only when both the agentic loop and the wrap-up call produce no
+    natural-language reply — better than echoing GREETING.
+    """
+    successful = [a["tool"] for a in actions if a.get("result", {}).get("ok")]
+    if not successful:
+        return ""
+    seen: list[str] = []
+    for tool in successful:
+        if tool not in seen:
+            seen.append(tool)
+    pretty = ", ".join(t.replace("_", " ") for t in seen)
+    return f"Done — applied: {pretty}. Tell me what to do next."
 
 
 def _build_user_turn(
@@ -643,7 +805,15 @@ def _build_user_turn(
         .where(AgentMessage.trip_id == trip.id)
         .order_by(AgentMessage.created_at)
     ).all()
-    summary, recent_messages = mem.get_llm_context(session, trip, list(messages))
+    # The current user turn is already saved to DB by the route handler
+    # before agent.respond runs, so it appears as the last entry. Drop it
+    # here — the prompt renders it explicitly as USER MESSAGE below, and
+    # showing it twice causes the model to re-process the same input
+    # (and re-fire tools) on every turn.
+    history = list(messages)
+    if history and history[-1].role == "user":
+        history = history[:-1]
+    summary, recent_messages = mem.get_llm_context(session, trip, history)
 
     parts: list[str] = [brief.to_prompt_block(), ""]
 
@@ -687,6 +857,40 @@ def _build_user_turn(
     return "\n".join(parts)
 
 
+_VISION_MIME: dict[str, str] = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+
+
+def _build_vision_content(text_body: str, image_paths: list) -> list[dict[str, Any]]:
+    """Return a content-block list with base64 images followed by the text block."""
+    import base64
+    from pathlib import Path as _Path
+
+    blocks: list[dict[str, Any]] = []
+    for path in image_paths:
+        p = _Path(path) if not isinstance(path, _Path) else path
+        media_type = _VISION_MIME.get(p.suffix.lower())
+        if not media_type or not p.exists():
+            continue
+        try:
+            data = base64.standard_b64encode(p.read_bytes()).decode()
+            blocks.append(
+                {
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": media_type, "data": data},
+                }
+            )
+        except Exception:
+            continue
+    blocks.append({"type": "text", "text": text_body})
+    return blocks
+
+
 def _execute_tool(name: str, args: dict[str, Any], trip_id: int) -> dict[str, Any]:
     """Dispatch a Claude-initiated tool call into the typed tool layer."""
     args = dict(args)  # don't mutate Anthropic's object
@@ -715,6 +919,12 @@ def _execute_tool(name: str, args: dict[str, Any], trip_id: int) -> dict[str, An
             return transaction_tools.afford_check(trip_id, **args)
         if name == "simulate_spend":
             return transaction_tools.simulate_spend(trip_id, **args)
+        if name == "web_search":
+            return search_tools.web_search(trip_id, **args)
+        if name == "find_better_options":
+            return search_tools.find_better_options(trip_id, **args)
+        if name == "record_preference":
+            return trip_tools.record_preference(trip_id, **args)
         if name == "update_trip_notes":
             return trip_tools.update_trip_notes(trip_id, **args)
         if name == "set_bucket_allocation":

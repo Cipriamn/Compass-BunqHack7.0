@@ -28,16 +28,30 @@ def _bucket_index(session: Session, trip_id: int) -> dict[BucketCategory, Bucket
 
 def spent_per_bucket(
     session: Session, trip: Trip
-) -> dict[BucketCategory, Decimal]:
-    """Return total spent (positive) per category, across all transactions."""
-    totals: dict[BucketCategory, Decimal] = {c: Decimal("0.00") for c in BucketCategory}
+) -> dict[int, Decimal]:
+    """Return total spent (positive) keyed by bucket ID.
+
+    Transactions with a bucket_id are credited to that specific bucket.
+    Transactions without a bucket_id fall back to the first bucket whose
+    category matches, so same-category buckets (e.g. 'Flights' and
+    'Local Transport', both transport) don't double-count each other.
+    """
+    buckets = session.exec(select(Bucket).where(Bucket.trip_id == trip.id)).all()
+    totals: dict[int, Decimal] = {b.id: Decimal("0.00") for b in buckets if b.id is not None}
+    # Build category → first-matching bucket id for fallback.
+    category_fallback: dict[BucketCategory, int] = {}
+    for b in buckets:
+        if b.id is not None and b.category not in category_fallback:
+            category_fallback[b.category] = b.id
+
     txs = session.exec(select(Transaction).where(Transaction.trip_id == trip.id)).all()
     for tx in txs:
-        # "spent" = outgoing amount (negative) surfaced positively. Incoming
-        # transactions don't count against buckets.
-        if tx.amount < 0:
-            share = tx.split_share if tx.split_share is not None else -tx.amount
-            totals[tx.category] = totals[tx.category] + share
+        if tx.amount >= 0:
+            continue
+        share = tx.split_share if tx.split_share is not None else -tx.amount
+        bucket_id = tx.bucket_id or category_fallback.get(tx.category)
+        if bucket_id is not None and bucket_id in totals:
+            totals[bucket_id] = totals[bucket_id] + share
     return totals
 
 

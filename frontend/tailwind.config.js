@@ -6,7 +6,7 @@ export default {
       colors: {
         bunq: {
           DEFAULT: "#FFFFFF",
-          accent: "#FF6A00",
+          accent: "#AAFF00",
           warm: "#000000",
           soft: "#1C1C1E",
           "surface-high": "#2A2A2C",
@@ -19,7 +19,7 @@ export default {
       },
       fontFamily: {
         sans: [
-          "Inter",
+          "Open Sans",
           "ui-sans-serif",
           "system-ui",
           "-apple-system",
@@ -33,5 +33,5 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [require("@tailwindcss/typography")],
 };

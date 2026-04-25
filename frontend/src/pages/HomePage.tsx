@@ -1,10 +1,8 @@
-import { useEffect, useState } from "react";
+import { MapPin, Plane } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteTrip, listTrips } from "../api/trips";
 import type { Trip } from "../types";
-import Modal from "../components/Modal";
 import TravelDetectionBanner from "../components/TravelDetectionBanner";
-import TripCreation from "../components/TripCreation";
 import { useTripStore } from "../store/useTripStore";
 
 const DESTINATION_GRADIENTS: Record<string, string> = {
@@ -29,21 +27,6 @@ function tripGradient(destination: string | null): string {
 export default function HomePage() {
   const queryClient = useQueryClient();
   const tripsQuery = useQuery({ queryKey: ["trips"], queryFn: listTrips });
-  const [showCreate, setShowCreate] = useState(false);
-  const [prefill, setPrefill] = useState<{ name: string; destination: string } | null>(null);
-  const markJustCreated = useTripStore((s) => s.markJustCreated);
-  const newTripRequested = useTripStore((s) => s.newTripRequested);
-  const clearNewTripRequest = useTripStore((s) => s.clearNewTripRequest);
-
-  // Sidebar "+ New Trip" triggers this
-  useEffect(() => {
-    if (newTripRequested) {
-      setPrefill(null);
-      setShowCreate(true);
-      clearNewTripRequest();
-    }
-  }, [newTripRequested, clearNewTripRequest]);
-
   const deleteMutation = useMutation({
     mutationFn: (tripId: number) => deleteTrip(tripId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["trips"] }),
@@ -53,43 +36,13 @@ export default function HomePage() {
     window.location.hash = `#/trip/${trip.id}`;
   };
 
-  const handleCreated = (trip: Trip) => {
-    queryClient.invalidateQueries({ queryKey: ["trips"] });
-    markJustCreated(trip.id);
-    openTrip(trip);
-  };
-
   const trips = tripsQuery.data ?? [];
   const activeTrip = trips.find((t) => t.status === "active") ?? trips[0] ?? null;
   const pastTrips = trips.filter((t) => t !== activeTrip);
 
   return (
     <div className="p-6 space-y-8">
-      <TravelDetectionBanner
-        onCreateTrip={(p) => {
-          setPrefill(p);
-          setShowCreate(true);
-        }}
-      />
-
-      <Modal
-        open={showCreate}
-        onClose={() => setShowCreate(false)}
-        title="Create a trip"
-        compact
-      >
-        <div className="p-5">
-          <TripCreation
-            initialName={prefill?.name}
-            initialDestination={prefill?.destination}
-            onCreated={(trip) => {
-              setShowCreate(false);
-              handleCreated(trip);
-            }}
-            onCancel={() => setShowCreate(false)}
-          />
-        </div>
-      </Modal>
+      <TravelDetectionBanner />
 
       {/* Page header */}
       <div>
@@ -114,14 +67,27 @@ export default function HomePage() {
             Active Journey
           </div>
           <button
-            className="w-full text-left rounded-xl overflow-hidden border border-white/[0.08] group"
+            className="w-full text-left rounded-xl overflow-hidden border border-white/[0.08] group cursor-pointer"
             onClick={() => openTrip(activeTrip)}
           >
             <div
               className={`relative bg-gradient-to-br ${tripGradient(activeTrip.destination)} p-5 min-h-[160px] flex flex-col justify-between`}
             >
+              {/* Delete button — stops propagation so it doesn't open the trip */}
+              <div className="absolute top-3 right-3">
+                <button
+                  className="rounded-lg bg-black/35 px-3 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/30 transition"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (confirm(`Delete "${activeTrip.name}"?`)) deleteMutation.mutate(activeTrip.id);
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+
               {/* Stats row */}
-              <div className="flex gap-3 justify-end">
+              <div className="flex gap-3 justify-end pt-8">
                 {activeTrip.start_date && activeTrip.end_date && (
                   <StatPill label="Days remaining" value={daysLeft(activeTrip)} />
                 )}
@@ -142,8 +108,8 @@ export default function HomePage() {
 
               {/* Trip name */}
               <div className="mt-3 flex items-center gap-2">
-                <span className="w-6 h-6 rounded-full bg-bunq-accent flex items-center justify-center text-xs">
-                  ✈
+                <span className="w-6 h-6 rounded-full bg-bunq-accent flex items-center justify-center">
+                  <Plane className="h-3 w-3 text-white" aria-hidden />
                 </span>
                 <div>
                   <div className="font-semibold text-white">{activeTrip.name}</div>
@@ -207,14 +173,19 @@ function PastTripCard({
   onDelete: () => void;
 }) {
   return (
-    <button
-      className="text-left rounded-xl overflow-hidden border border-white/[0.08] group relative"
-      onClick={onOpen}
-    >
+    <div className="text-left rounded-xl overflow-hidden border border-white/[0.08] group relative">
       <div
         className={`bg-gradient-to-br ${tripGradient(trip.destination)} p-4 h-28 flex flex-col justify-between`}
       >
-        <div className="font-semibold text-white text-sm leading-tight">{trip.name}</div>
+        <div className="flex items-start justify-between gap-2">
+          <div className="font-semibold text-white text-sm leading-tight">{trip.name}</div>
+          <button
+            className="rounded-md bg-black/60 px-2 py-1 text-[10px] text-red-300 hover:bg-red-500/30 transition"
+            onClick={onDelete}
+          >
+            Delete
+          </button>
+        </div>
         <div>
           {trip.start_date && (
             <div className="text-[11px] text-white/50">
@@ -226,22 +197,19 @@ function PastTripCard({
           )}
           {trip.destination && (
             <div className="text-xs text-bunq-accent/80 flex items-center gap-1 mt-0.5">
-              <span className="text-[10px]">📍</span>
+              <MapPin className="h-3 w-3" aria-hidden />
               {trip.destination}
             </div>
           )}
         </div>
       </div>
       <button
-        className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/60 rounded px-1.5 py-0.5 text-[10px] text-red-400"
-        onClick={(e) => {
-          e.stopPropagation();
-          onDelete();
-        }}
+        className="w-full border-t border-white/[0.08] bg-black/20 px-3 py-2 text-left text-xs font-medium text-white/70 hover:bg-white/[0.04] hover:text-white transition"
+        onClick={onOpen}
       >
-        ✕
+        Open trip
       </button>
-    </button>
+    </div>
   );
 }
 

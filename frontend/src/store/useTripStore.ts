@@ -32,9 +32,10 @@ interface TripStoreState {
   travelBannerDismissed: boolean;
   dismissTravelBanner: () => void;
 
-  /** Set by the sidebar "+ New Trip" button; cleared by HomePage after it opens the modal. */
+  /** Set by the sidebar "+ New Trip" button; cleared by Layout after it opens the modal. */
   newTripRequested: boolean;
-  requestNewTrip: () => void;
+  newTripPrefill: { name: string; destination: string } | null;
+  requestNewTrip: (prefill?: { name: string; destination: string }) => void;
   clearNewTripRequest: () => void;
 }
 
@@ -55,6 +56,7 @@ export const useTripStore = create<TripStoreState>((set) => ({
   dismissTravelBanner: () => set({ travelBannerDismissed: true }),
 
   newTripRequested: false,
-  requestNewTrip: () => set({ newTripRequested: true }),
-  clearNewTripRequest: () => set({ newTripRequested: false }),
+  newTripPrefill: null,
+  requestNewTrip: (prefill) => set({ newTripRequested: true, newTripPrefill: prefill ?? null }),
+  clearNewTripRequest: () => set({ newTripRequested: false, newTripPrefill: null }),
 }));

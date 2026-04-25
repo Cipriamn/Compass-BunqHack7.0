@@ -3,14 +3,11 @@ import { detectLocation } from "../api/trips";
 import type { LocationDetect } from "../types";
 import { useTripStore } from "../store/useTripStore";
 
-interface Props {
-  onCreateTrip: (prefill: { name: string; destination: string }) => void;
-}
-
-export default function TravelDetectionBanner({ onCreateTrip }: Props) {
+export default function TravelDetectionBanner() {
   const [detection, setDetection] = useState<LocationDetect | null>(null);
   const dismissed = useTripStore((s) => s.travelBannerDismissed);
   const dismiss = useTripStore((s) => s.dismissTravelBanner);
+  const requestNewTrip = useTripStore((s) => s.requestNewTrip);
 
   useEffect(() => {
     detectLocation().then(setDetection).catch(() => setDetection(null));
@@ -32,7 +29,7 @@ export default function TravelDetectionBanner({ onCreateTrip }: Props) {
         <button
           className="btn-primary"
           onClick={() =>
-            onCreateTrip({
+            requestNewTrip({
               name: detection.suggested_trip_name || `Trip to ${detection.current_city}`,
               destination: detection.suggested_destination || detection.current_city,
             })
