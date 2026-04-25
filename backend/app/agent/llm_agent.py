@@ -202,8 +202,6 @@ skill label OR use **Trip updated** with a sub-list per change.
   "- <merchant or description>: **-€X** (`<category>`)".
 - **Planned expense added** — after `add_planned_expense`. Body: one
   bullet "- <title>: **€X** (`<category>`)".
-- **Split recorded** — after `split_transaction`. Body: who's splitting
-  and the resulting per-person share.
 - **Web search** — after `web_search`. Body: numbered list of the 3
   most useful hits, each `1. **<title>** — <one-sentence summary>`.
   Never paste raw URLs.
@@ -467,9 +465,11 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
         "name": "afford_check",
         "description": (
             "Check whether a hypothetical spend fits the remaining bucket + "
-            "total budget. Non-mutating. Returns can_afford, bucket_remaining_after, "
-            "total_remaining_after, and the trip's current unallocated pool "
-            "(budget not yet assigned to any bucket — a buffer that can be redirected)."
+            "total budget. Non-mutating. Returns can_afford, the matched bucket "
+            "(null when no bucket exists for the inferred category, in which "
+            "case bucket_remaining_after is also null), total_remaining_after, "
+            "and the trip's current unallocated pool (budget not yet assigned "
+            "to any bucket — a buffer that can be redirected)."
         ),
         "input_schema": {
             "type": "object",
@@ -859,16 +859,17 @@ class AnthropicPlannerAgent:
             response = client.messages.create(
                 model=LLM_MODEL_ID,
                 max_tokens=MAX_TOKENS_PER_CALL,
-                # Top-level auto-caching: caches the stable system prompt (+
-                # tools, which render before system). Once the prompt exceeds
-                # the ~2K-token cache floor, repeated calls read from cache
-                # at ~0.1x cost. Under the floor, Anthropic silently skips
+                # Cache the stable system prompt by attaching the breakpoint
+                # to the system content block (the canonical placement per
+                # the Anthropic SDK). Once the prompt exceeds Haiku 4.5's
+                # ~4K-token cache floor, repeated calls read from cache at
+                # ~0.1x cost. Under the floor, Anthropic silently skips
                 # caching — no error, just `cache_read_input_tokens == 0`.
-                cache_control={"type": "ephemeral"},
                 system=[
                     {
                         "type": "text",
                         "text": SYSTEM_PROMPT,
+                        "cache_control": {"type": "ephemeral"},
                     }
                 ],
                 tools=_TOOL_SCHEMAS,

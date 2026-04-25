@@ -189,6 +189,76 @@ def test_afford_check_unknown_category_returns_validation_error(trip_with_budget
     assert result["error_code"] == "validation_error"
 
 
+def test_afford_check_no_bucket_returns_null_remainder(
+    trip_with_budget: Trip, db_session: Session
+):
+    """When there's no bucket for the category, the response must surface
+    ``bucket: null`` and ``bucket_remaining_after: null`` instead of a
+    misleading negative remainder. The verdict is then judged against the
+    total remaining budget alone."""
+    budget_service.build_buckets_for_trip(
+        db_session,
+        trip_with_budget,
+        [("Food", Decimal("400.00"), BucketCategory.FOOD)],
+    )
+    db_session.commit()
+    # category=transport is not in the buckets list, but it is a valid
+    # BucketCategory — so we hit the "no bucket for this category" branch.
+    result = transaction_tools.afford_check(
+        trip_with_budget.id, 50, category="transport"
+    )
+    assert result["ok"] is True
+    data = result["data"]
+    assert data["bucket"] is None
+    assert data["bucket_remaining_after"] is None
+    assert data["category"] == "transport"
+    # 1200 total – 50 = 1150 still positive, so verdict is yes.
+    assert data["can_afford"] is True
+    assert "checked against total only" in data["reason"]
+
+
+def test_afford_check_no_bucket_overspending_total_says_no(
+    trip_with_budget: Trip, db_session: Session
+):
+    """The no-bucket branch still rejects spends that would exceed the
+    total trip budget."""
+    budget_service.build_buckets_for_trip(
+        db_session,
+        trip_with_budget,
+        [("Food", Decimal("400.00"), BucketCategory.FOOD)],
+    )
+    db_session.commit()
+    # Trip budget is 1200; ask about a 5000 EUR transport spend.
+    result = transaction_tools.afford_check(
+        trip_with_budget.id, 5000, category="transport"
+    )
+    assert result["ok"] is True
+    data = result["data"]
+    assert data["bucket"] is None
+    assert data["bucket_remaining_after"] is None
+    assert data["can_afford"] is False
+    assert "total trip budget" in data["reason"]
+
+
+def test_afford_check_with_matching_bucket_returns_remainder(
+    trip_with_budget: Trip, db_session: Session
+):
+    """With a matching bucket, ``bucket_remaining_after`` is a real number."""
+    budget_service.build_buckets_for_trip(
+        db_session,
+        trip_with_budget,
+        [("Food", Decimal("400.00"), BucketCategory.FOOD)],
+    )
+    db_session.commit()
+    result = transaction_tools.afford_check(trip_with_budget.id, 50, category="food")
+    assert result["ok"] is True
+    data = result["data"]
+    assert data["bucket"] is not None
+    assert data["bucket"]["name"] == "Food"
+    assert data["bucket_remaining_after"] == 350.0  # 400 – 50
+    assert data["can_afford"] is True
+
+
 def test_simulate_spend_is_non_mutating(trip_with_budget: Trip, db_session: Session):
     """simulate_spend is an alias for afford_check and must never write."""
     budget_service.build_buckets_for_trip(

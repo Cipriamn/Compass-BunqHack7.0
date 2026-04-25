@@ -4,6 +4,12 @@ Guidance for the next Claude/developer working on this repo. This is
 the meta-knowledge file — things that *aren't* obvious from reading the
 source or `README.md`.
 
+Companion docs:
+- `AGENT_AUDIT_REPORT.md` — most recent end-to-end audit of the agent,
+  tool surface, multimodal pipeline, and test gaps.
+- `MANUAL_TESTING.md` — text + multimodal QA checklist for hand-running
+  before a demo.
+
 ## Project shape
 
 **bunq Trip Planner** — hackathon prototype.
@@ -62,8 +68,8 @@ cd /workspaces/prr/backend && python -m pytest -q
 
 | Var | Purpose | Default |
 |---|---|---|
-| `AGENT_PROVIDER` | `rules` (deterministic) or `anthropic` (Haiku 4.5) | `rules` |
-| `ANTHROPIC_API_KEY` | required only if provider is `anthropic` | empty → falls back to rules |
+| `AGENT_PROVIDER` | `rules` (deterministic) or `anthropic` (Haiku 4.5 chat agent) | `rules` |
+| `ANTHROPIC_API_KEY` | required for `anthropic` provider AND for the AI skill router (Sonnet 4.6); both fall back gracefully when empty | empty → rules agent + regex router |
 | `BUNQ_API_KEY` | enables real bunq Sandbox calls | empty → mock client |
 | `BUNQ_ENVIRONMENT` | `SANDBOX` or `PRODUCTION` | `SANDBOX` |
 | `BUNQ_AUTO_PROVISION_SANDBOX` | auto-create a Sandbox user + sugar-daddy €500 on first boot | `true` |
@@ -87,7 +93,8 @@ tool use. Add a Brave key to unlock the shopping advisor.
 cd backend && pip install -r requirements.txt
 cd frontend && npm install
 
-# Tests (159 passing as of this commit)
+# Tests (174 passing as of this commit; one geo-IP test in test_trip_flow
+# is flaky in this devcontainer — deselect it with --deselect tests/test_trip_flow.py::test_travel_detection_endpoint)
 cd backend && python -m pytest -q
 
 # Backend — always from /workspaces/prr/backend so relative paths
@@ -173,6 +180,66 @@ flaky provider never deadlocks a chat.
 **When adding capabilities, add them as typed tool functions in
 `backend/app/tools/`.** Both agents dispatch through the same functions,
 and `tool_registry.py` exposes them via name → callable.
+
+### AI skill router (`backend/app/agent/intent_router.py`)
+
+`PlannerAgent._handle_intents` no longer makes its skill-vs-no-skill
+decision purely on regex. The flow is:
+
+1. **AI router first** — `intent_router.route_intent(user_text)` calls
+   Claude **Sonnet 4.6** (`claude-sonnet-4-6`) with one-line summaries
+   of every available skill (`afford_check`, `move_between_buckets`,
+   `suggest_redistribution`, `none`) and a few example utterances.
+   Returns the chosen skill id, or `None` when there's no API key /
+   the call fails / the response is unrecognisable. `temperature=0`
+   so the routing is deterministic for a given input.
+2. **Regex fallback** — only when the router returned `None`. Same
+   `_AFFORD_RE` / `_MOVE_RE` / `_REDISTRIBUTE_RE` patterns as before.
+3. **Dispatch** — the chosen skill (or `"none"` → fall through to
+   default extraction) drives the same intent-handler functions.
+
+Why both layers exist:
+- The regex tier keeps the demo running with zero API keys and gives
+  us a safety net when the model is rate-limited.
+- The AI tier picks up phrasings the regex misses — e.g. *"Could a
+  60 EUR meal still work with what I have?"* doesn't contain
+  "afford" or "spend" but the router classifies it as `afford_check`.
+
+If you add a new skill: update the `SKILLS` tuple, add a dispatch
+branch in `_handle_intents`, and the lock-in test
+`test_skills_set_is_locked_in` will fail until both stay in sync.
+
+The router uses a different model from the chat agent on purpose —
+Sonnet's stronger classification quality is worth the extra cost on a
+single ~250-token routing call, while the chat path stays on Haiku 4.5
+where its tool-use loop runs.
+
+### LLM tool surface — schemas, dispatch, registry must agree
+
+Three places define a tool: `tools/<x>_tools.py` (the function),
+`agent/tool_registry.py` (registered for the rules agent + REST), and
+`agent/llm_agent.py` `_TOOL_SCHEMAS` + `_execute_tool` (exposed to
+Claude). The invariants the test suite enforces
+(`test_tool_registry.py`):
+
+- **schemas ≡ dispatch** — every name in `_TOOL_SCHEMAS` has a matching
+  `if name == "..."` branch in `_execute_tool`, and vice versa. Adding
+  one without the other will fail
+  `test_llm_schemas_match_dispatch_handlers_one_to_one`.
+- **schemas ⊆ registry** — every LLM-exposed tool also lives in the
+  registry, so the rules agent / REST / external callers can reach it.
+- **registry-only is allowed** — the bunq read-only helpers (e.g.
+  `bunq_health`, `bunq_list_accounts`, `bunq_sandbox_topup`) and
+  `trip_update` deliberately stay out of `_TOOL_SCHEMAS` to keep the
+  prompt lean. They're reachable via REST or the rules agent.
+
+Tools currently exposed to the LLM (22): the trip setters,
+`update_trip_notes`, `record_preference`, the budget tools (`build_buckets`,
+`move_between_buckets`, `set_bucket_allocation`, `delete_bucket`,
+`suggest_redistribution`), the transaction tools (`add_planned_expense`,
+`add_manual_transaction`, `afford_check`, `simulate_spend`,
+`unallocated_funds`, `split_transaction`), `bunq_sync_trip_transactions`,
+and the search tools (`web_search`, `find_better_options`).
 
 ### Tool envelope contract
 
@@ -368,7 +435,68 @@ If you re-introduce auto-allocation you must update the tests in
 The `test_build_and_transfer_buckets` test manually seeds non-zero amounts
 before testing transfers.
 
-### Haiku 4.5 + prompt caching
+### `VoiceAttachment` needs a full-width parent in flex-wrap rows
+
+`frontend/src/components/VoiceAttachment.tsx` uses `flex-1 min-w-0` on
+its waveform container. That fills available space inside a normal flex
+row, but inside a `flex-wrap` parent with no width constraint it
+collapses to **0px wide** — the bars render but stay invisible. The
+chat's queued-files row is `flex-wrap`, so audio chips are wrapped in
+`<div className="w-full">` to claim a full row. If you change that
+layout, keep the full-width invariant or rebuild the audio chip with
+fixed widths.
+
+Two related VoiceAttachment invariants:
+- `displayPeaks` falls back to a flat-bars array (length = BARS) on
+  decode failure, never to `[]`. Safari can't decode WebM/Opus via
+  the Web Audio API, but the `<audio>` element still plays them —
+  the chip should always render visible bars even when decode fails.
+- `<audio preload="auto">` so playback is buffered before the user
+  clicks the play button. Don't drop the `preload`.
+
+### `afford_check` — null fields when no bucket exists for the category
+
+When the user asks about a category that has no bucket yet (e.g. the
+trip has a Food bucket but the user asks about Transport), the tool
+must **not** compute `bucket_remaining = 0 − amount` and surface a
+misleading negative number. Instead it returns:
+
+```python
+{
+    "bucket": None,
+    "bucket_remaining_after": None,
+    "can_afford": <bool based on total remaining only>,
+    "reason": "no bucket for category X; checked against total only",
+    ...
+}
+```
+
+`planner_agent._intent_afford` has a matching branch that renders
+"No `{category}` bucket — checked against total only" when
+`bucket_remaining_after is None`. If you add a new reply formatter for
+afford results, handle both cases. Tests in `test_tool_coverage.py`
+(`test_afford_check_no_bucket_*`) and `test_intent_router.py`
+(`test_afford_reply_handles_missing_bucket_gracefully`) pin this
+behaviour.
+
+### Prompt caching — `cache_control` goes on the system content block
+
+The Anthropic SDK does **not** accept `cache_control` as a top-level
+kwarg to `messages.create()`. Put it inside the system content block
+dict instead:
+
+```python
+# WRONG — silently ignored
+client.messages.create(..., cache_control={"type": "ephemeral"}, ...)
+
+# RIGHT — canonical placement
+client.messages.create(
+    ...,
+    system=[{"type": "text", "text": SYSTEM_PROMPT,
+             "cache_control": {"type": "ephemeral"}}],
+    ...
+)
+```
 
 Haiku 4.5's minimum cacheable prefix is **4096 tokens**. Our system
 prompt is shorter, so caching silently doesn't activate — that's fine,
@@ -405,9 +533,13 @@ the wiring is in place for when the prompt grows. Check
 
 ## Don't do this
 
-- Don't hard-code `"claude-sonnet-4-5"` or older model IDs. Haiku 4.5
-  (`claude-haiku-4-5`) is the deliberate default — fast + cheap for
-  extraction.
+- Don't hard-code older model IDs. Two Claude models are deliberately
+  in use: **Haiku 4.5** (`claude-haiku-4-5`) for the chat agent's tool
+  loop (`agent/llm_agent.py`), **Sonnet 4.6** (`claude-sonnet-4-6`) for
+  the skill router (`agent/intent_router.py`). The router runs once per
+  turn with a small prompt, so Sonnet's better classification is worth
+  the cost there; the chat loop stays on Haiku because it makes
+  multiple tool-use round-trips per turn.
 - Don't call `Payment.create` or `DraftPayment.create`. The bunq
   integration is strictly read-only plus the sugar-daddy
   `RequestInquiry` (which is request-money, not send-money, and is
@@ -424,3 +556,37 @@ the wiring is in place for when the prompt grows. Check
   returns timestamps as strings. Use `_parse_bunq_dt()` in `BunqRealClient`.
 - Don't auto-allocate buckets from STYLE_TEMPLATES in `build_buckets_for_trip`.
   Buckets start at zero; the agent or user fills them explicitly.
+
+## Known gaps (not yet fixed — see `AGENT_AUDIT_REPORT.md`)
+
+These were identified in the April 2026 audit pass but left out of scope:
+
+1. **Upload endpoint has no server-side size cap or content-type allowlist** —
+   `routers/uploads.py` accepts any file of any size. Add a max-bytes check
+   and a MIME-type allowlist (`image/*`, `application/pdf`, `audio/*`) at
+   the FastAPI layer before passing to `multimodal_service`.
+
+2. **Filename-derived destination misses `<place>_hotel_<dates>` ordering** —
+   `multimodal_service._extract_destination_from_filename` expects the
+   destination token to come before known noise words. Filenames like
+   `hilton_lisbon_may2026.pdf` are not currently handled.
+
+3. **Extracted facts carry no `source` or `confidence` field** —
+   `ExtractedFacts` has no provenance. If two extraction passes disagree,
+   it's impossible to audit which won and why.
+
+4. **Extraction failures are silent** — when the rule extractor produces no
+   fields (e.g. garbled OCR), the agent's reply gives no signal that
+   parsing failed. A "couldn't extract anything — please rephrase" path
+   would help.
+
+5. **No cassette-recorded test for the real Anthropic API code path** —
+   `AnthropicPlannerAgent` is only tested via integration tests that require
+   a live key. Add a VCR-style cassette or response fixture so CI can
+   exercise the LLM code path without a real API call.
+
+6. **`_dispatch_move_between_buckets` and `_dispatch_set_bucket_allocation`
+   open separate sessions** — these two rules-agent dispatch helpers open
+   their own `open_session()` context while the planner loop already holds
+   one, creating a second writer under WAL. It hasn't deadlocked in tests
+   but is structurally fragile; pass the session through instead.

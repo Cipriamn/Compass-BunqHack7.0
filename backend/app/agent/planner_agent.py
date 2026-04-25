@@ -231,10 +231,16 @@ class PlannerAgent:
             "**Affordability check**",
             "",
             f"- Spend: **{amount} {cur}** on `{data['category']}`",
-            f"- {bucket_label} after: **{data['bucket_remaining_after']:.2f} {cur}**",
-            f"- Total after: **{data['total_remaining_after']:.2f} {cur}**",
-            f"- Verdict: **{verdict}** — {data['reason']}",
         ]
+        # When there's no bucket for this category, render an explicit
+        # "no bucket" line instead of a misleading negative remainder.
+        bucket_remaining = data.get("bucket_remaining_after")
+        if bucket_remaining is None:
+            lines.append(f"- No `{data['category']}` bucket — checked against total only")
+        else:
+            lines.append(f"- {bucket_label} after: **{bucket_remaining:.2f} {cur}**")
+        lines.append(f"- Total after: **{data['total_remaining_after']:.2f} {cur}**")
+        lines.append(f"- Verdict: **{verdict}** — {data['reason']}")
         if unallocated and unallocated > 0:
             lines.append(
                 f"- Unallocated buffer: **{unallocated:.2f} {cur}** (can top up the bucket)"

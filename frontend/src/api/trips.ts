@@ -32,15 +32,6 @@ export function listBuckets(tripId: number) {
   return apiGet<Bucket[]>(`/api/trips/${tripId}/buckets`);
 }
 
-export function buildBuckets(
-  tripId: number,
-  allocations?: Array<{ category: string; allocated: string; name?: string }>,
-) {
-  return apiPost<Bucket[]>(`/api/trips/${tripId}/buckets`, {
-    allocations: allocations ?? null,
-  });
-}
-
 export function updateBucket(tripId: number, bucketId: number, patch: Partial<Bucket>) {
   return apiPatch<Bucket>(`/api/trips/${tripId}/buckets/${bucketId}`, patch);
 }
