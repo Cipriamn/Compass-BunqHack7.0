@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { Checklist, Trip } from "../types";
+import { Icon } from "./Icon";
 import TripAgentChat from "./TripAgentChat";
 
 interface Props {
@@ -43,12 +44,12 @@ export default function ChatModal({
       />
 
       {/* Glass chat shell. Full-bleed on mobile, centered card on larger screens. */}
-      <div className="glass-chat relative z-10 flex flex-col w-full max-w-3xl h-full sm:h-[85vh] sm:rounded-2xl overflow-hidden">
+      <div className="glass-chat relative z-10 flex flex-col w-full max-w-5xl h-full sm:h-[92vh] sm:rounded-2xl overflow-hidden">
         {/* Header bar */}
         <div className="flex items-center justify-between px-5 py-3 border-b border-white/[0.08]">
           <div className="flex items-center gap-2">
-            <span className="w-7 h-7 rounded-lg bg-bunq-accent flex items-center justify-center text-white text-xs font-bold">
-              C
+            <span className="w-7 h-7 rounded-lg bg-white/10 border border-white/15 flex items-center justify-center text-white">
+              <Icon name="Bot" className="h-4 w-4" />
             </span>
             <span className="font-bold tracking-wider text-white text-sm">COMPASS</span>
           </div>
