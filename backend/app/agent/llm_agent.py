@@ -66,11 +66,12 @@ Your job:
 
 3. Once the required checklist items are set (destination, dates,
    total_budget, companions, spending_style), call `build_buckets` to
-   create the buckets. Buckets start empty — only allocate amounts the
-   user has explicitly mentioned (e.g. "€200 on hotels"). If an
-   itinerary or receipt includes explicit category amounts, pass them as
-   `build_buckets.allocations`. Ask the user how they want to split
-   anything that remains unallocated.
+   create the buckets. Create only buckets that make sense for this
+   specific trip — do NOT default to a fixed set of seven. Name them
+   concretely ("Flights", "Airbnb", "Restaurants", "Day trips",
+   "Emergency buffer"). Use the user's destination and style as context.
+   Set `allocated` to 0 for anything the user hasn't mentioned; ask
+   about unallocated amounts after building.
 
 4. Handle in-trip requests during the dashboard phase:
    - "Can I afford €X for Y?" → call `afford_check`.
@@ -186,22 +187,31 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "name": "build_buckets",
         "description": (
-            "Propose and persist the bucket allocation for the trip, using the "
-            "current spending_style + emergency_buffer_pct as defaults. "
-            "Call this only once the required checklist items are all set."
+            "Create budget buckets for this trip. Call once all checklist items are set. "
+            "Create only the buckets that make sense for this specific trip — do NOT "
+            "default to seven fixed categories. Use destination, style, and any explicit "
+            "amounts from the user. Name buckets concretely: 'Flights', 'Airbnb', "
+            "'Restaurants', 'Day trips', 'Emergency buffer'. Set allocated=0 for anything "
+            "not yet decided."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "allocations": {
+                "buckets": {
                     "type": "array",
-                    "description": (
-                        "Optional explicit allocations extracted from the user's notes "
-                        "or uploaded documents. Unspecified categories stay at zero."
-                    ),
+                    "description": "Buckets to create. Only include what's relevant to this trip.",
                     "items": {
                         "type": "object",
                         "properties": {
+                            "name": {
+                                "type": "string",
+                                "description": "Descriptive name, e.g. 'Flights', 'Airbnb', 'Restaurants & cafes'.",
+                            },
+                            "allocated": {
+                                "type": "number",
+                                "minimum": 0,
+                                "description": "Amount in trip currency. Use 0 if not yet decided.",
+                            },
                             "category": {
                                 "type": "string",
                                 "enum": [
@@ -213,14 +223,14 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
                                     "emergency",
                                     "other",
                                 ],
+                                "description": "Optional UI coloring hint. Defaults to 'other'.",
                             },
-                            "allocated": {"type": "number", "minimum": 0},
-                            "name": {"type": "string"},
                         },
-                        "required": ["category", "allocated"],
+                        "required": ["name", "allocated"],
                     },
                 }
             },
+            "required": ["buckets"],
         },
     },
     {
@@ -393,6 +403,29 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
                 },
             },
             "required": ["notes"],
+        },
+    },
+    {
+        "name": "set_bucket_allocation",
+        "description": (
+            "Override the allocated amount for a single existing bucket, identified by "
+            "its name. Use this to adjust one bucket after build_buckets has run without "
+            "rebuilding all buckets."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "bucket_name": {
+                    "type": "string",
+                    "description": "Name of the bucket to update, exactly as specified when it was created.",
+                },
+                "allocated": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "New allocation amount in the trip's currency.",
+                },
+            },
+            "required": ["bucket_name", "allocated"],
         },
     },
 ]
@@ -640,7 +673,7 @@ def _execute_tool(name: str, args: dict[str, Any], trip_id: int) -> dict[str, An
         if name == "trip_set_emergency_buffer":
             return trip_tools.trip_set_emergency_buffer(trip_id, **args)
         if name == "build_buckets":
-            return budget_tools.build_buckets(trip_id, args.get("allocations"))
+            return budget_tools.build_buckets(trip_id, args.get("buckets"))
         if name == "move_between_buckets":
             return _dispatch_move_between_buckets(trip_id, args)
         if name == "add_planned_expense":
@@ -653,6 +686,8 @@ def _execute_tool(name: str, args: dict[str, Any], trip_id: int) -> dict[str, An
             return transaction_tools.simulate_spend(trip_id, **args)
         if name == "update_trip_notes":
             return trip_tools.update_trip_notes(trip_id, **args)
+        if name == "set_bucket_allocation":
+            return _dispatch_set_bucket_allocation(trip_id, args)
         return {
             "ok": False,
             "error_code": "unknown_tool",
@@ -693,6 +728,37 @@ def _dispatch_move_between_buckets(trip_id: int, args: dict[str, Any]) -> dict[s
             "message": f"Could not match bucket names. Known: {known}.",
         }
     return budget_tools.move_between_buckets(trip_id, from_id, to_id, amount)
+
+
+def _dispatch_set_bucket_allocation(trip_id: int, args: dict[str, Any]) -> dict[str, Any]:
+    """Resolve bucket name → bucket id, then call set_bucket_allocation."""
+    from ..database import get_engine
+    from ..models import Bucket
+    from sqlmodel import Session as _Session, select
+
+    bucket_name = str(args.get("bucket_name", "")).strip()
+    allocated = args.get("allocated")
+    if not bucket_name or allocated is None:
+        return {
+            "ok": False,
+            "error_code": "validation_error",
+            "message": "set_bucket_allocation requires bucket_name and allocated.",
+        }
+    with _Session(get_engine()) as s:
+        rows = s.exec(select(Bucket).where(Bucket.trip_id == trip_id)).all()
+    # Exact name match first, then case-insensitive partial match.
+    needle = bucket_name.lower()
+    bucket = next((b for b in rows if b.name.lower() == needle), None)
+    if bucket is None:
+        bucket = next((b for b in rows if needle in b.name.lower()), None)
+    if bucket is None:
+        known = ", ".join(f'"{b.name}"' for b in rows)
+        return {
+            "ok": False,
+            "error_code": "not_found",
+            "message": f"No bucket named '{bucket_name}'. Known: {known}.",
+        }
+    return budget_tools.set_bucket_allocation(trip_id, bucket.id, allocated)
 
 
 def _match_bucket(rows, token: str) -> int | None:

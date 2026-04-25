@@ -107,13 +107,13 @@ def default_allocations_for(
 def build_buckets_for_trip(
     session: Session,
     trip: Trip,
-    overrides: Iterable[tuple[BucketCategory, Decimal, str | None]] | None = None,
+    buckets: Iterable[tuple[str, Decimal, BucketCategory]] | None = None,
 ) -> list[Bucket]:
-    """Create (or replace) bucket rows for ``trip``.
+    """Create (or replace) buckets for ``trip``.
 
-    ``overrides`` is a sequence of ``(category, allocated, name_or_None)``.
-    When present, those entries replace the template allocation and any
-    unspecified categories get ``0.00``.
+    ``buckets`` is a sequence of ``(name, allocated, category)`` — only those
+    buckets are created, in the order given. When None or empty no buckets are
+    created; the agent or user adds them explicitly later.
     """
     if trip.total_budget is None:
         raise ValueError("trip.total_budget must be set before building buckets")
@@ -123,28 +123,14 @@ def build_buckets_for_trip(
         session.delete(bucket)
     session.flush()
 
-    if overrides is not None:
-        override_map = {category: (allocated, name) for category, allocated, name in overrides}
-        chosen = [
-            (
-                category,
-                override_map.get(category, (Decimal("0.00"), None))[0],
-                override_map.get(category, (Decimal("0.00"), None))[1],
-            )
-            for category in BucketCategory
-        ]
-    else:
-        # Create empty buckets — the user or agent will allocate amounts explicitly.
-        chosen = [
-            (cat, Decimal("0.00"), None)
-            for cat in BucketCategory
-        ]
+    if not buckets:
+        return []
 
     created: list[Bucket] = []
-    for idx, (category, allocated, name) in enumerate(chosen):
+    for idx, (name, allocated, category) in enumerate(buckets):
         bucket = Bucket(
             trip_id=trip.id,  # type: ignore[arg-type]
-            name=name or CATEGORY_LABELS[category],
+            name=name,
             category=category,
             allocated=_round(allocated),
             sort_order=idx,
