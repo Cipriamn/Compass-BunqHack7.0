@@ -14,19 +14,18 @@ const FRAGMENT_SHADER = /* glsl */ `
   float noise(vec2 p) {
     vec2 ip = floor(p);
     vec2 u = fract(p);
-    u = u * u * (3.0 - 2.0 * u);
+    u = u*u*(3.0-2.0*u);
+
     float res = mix(
       mix(rand(ip), rand(ip + vec2(1.0, 0.0)), u.x),
-      mix(rand(ip + vec2(0.0, 1.0)), rand(ip + vec2(1.0, 1.0)), u.x),
-      u.y
-    );
+      mix(rand(ip + vec2(0.0, 1.0)), rand(ip + vec2(1.0, 1.0)), u.x), u.y);
     return res * res;
   }
 
   float fbm(vec2 x) {
     float v = 0.0;
     float a = 0.3;
-    vec2 shift = vec2(100.0);
+    vec2 shift = vec2(100);
     mat2 rot = mat2(cos(0.5), sin(0.5), -sin(0.5), cos(0.5));
     for (int i = 0; i < NUM_OCTAVES; ++i) {
       v += a * noise(x);
@@ -38,16 +37,14 @@ const FRAGMENT_SHADER = /* glsl */ `
 
   void main() {
     vec2 shake = vec2(sin(iTime * 1.2) * 0.005, cos(iTime * 2.1) * 0.005);
-    vec2 p = ((gl_FragCoord.xy + shake * iResolution.xy) - iResolution.xy * 0.5)
-           / iResolution.y * mat2(6.0, -4.0, 4.0, 6.0);
+    vec2 p = ((gl_FragCoord.xy + shake * iResolution.xy) - iResolution.xy * 0.5) / iResolution.y * mat2(6.0, -4.0, 4.0, 6.0);
     vec2 v;
     vec4 o = vec4(0.0);
 
     float f = 2.0 + fbm(p + vec2(iTime * 5.0, 0.0)) * 0.5;
 
     for (float i = 0.0; i < 35.0; i++) {
-      v = p + cos(i * i + (iTime + p.x * 0.08) * 0.025 + i * vec2(13.0, 11.0)) * 3.5
-            + vec2(sin(iTime * 3.0 + i) * 0.003, cos(iTime * 3.5 - i) * 0.003);
+      v = p + cos(i * i + (iTime + p.x * 0.08) * 0.025 + i * vec2(13.0, 11.0)) * 3.5 + vec2(sin(iTime * 3.0 + i) * 0.003, cos(iTime * 3.5 - i) * 0.003);
       float tailNoise = fbm(v + vec2(iTime * 0.5, i)) * 0.3 * (1.0 - (i / 35.0));
       vec4 auroraColors = vec4(
         0.1 + 0.3 * sin(i * 0.2 + iTime * 0.4),
@@ -55,9 +52,7 @@ const FRAGMENT_SHADER = /* glsl */ `
         0.7 + 0.3 * sin(i * 0.4 + iTime * 0.3),
         1.0
       );
-      vec4 currentContribution = auroraColors
-        * exp(sin(i * i + iTime * 0.8))
-        / length(max(v, vec2(v.x * f * 0.015, v.y * 1.5)));
+      vec4 currentContribution = auroraColors * exp(sin(i * i + iTime * 0.8)) / length(max(v, vec2(v.x * f * 0.015, v.y * 1.5)));
       float thinnessFactor = smoothstep(0.0, 1.0, i / 35.0) * 0.6;
       o += currentContribution * (1.0 + tailNoise * 0.8) * thinnessFactor;
     }
@@ -79,10 +74,9 @@ const prefersReducedMotion = (): boolean =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
- * Animated aurora background. Mount once at the app root — renders into a
- * fixed full-viewport canvas behind everything else. Pointer-events disabled.
- * Falls back to a static gradient when reduced motion is requested or WebGL
- * is unavailable.
+ * 21st.dev animated aurora background — verbatim port of the reference
+ * implementation, wrapped in a fixed full-viewport container so the rest
+ * of the app can sit on top.
  */
 export default function AppBackground() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -91,41 +85,28 @@ export default function AppBackground() {
     const container = containerRef.current;
     if (!container) return;
     if (prefersReducedMotion()) {
-      // Mark the container so the CSS fallback gradient kicks in.
       container.dataset.reducedMotion = "true";
       return;
     }
 
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
     let renderer: THREE.WebGLRenderer;
     try {
-      // alpha:false matches the reference demo — the canvas is opaque, dark
-      // shader output stays pure black instead of letting the parent bleed
-      // through. This is what gives the shooting-stars-on-black look.
       renderer = new THREE.WebGLRenderer({ antialias: true });
     } catch {
       container.dataset.reducedMotion = "true";
       return;
     }
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    renderer.setPixelRatio(dpr);
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
-    renderer.domElement.style.width = "100%";
-    renderer.domElement.style.height = "100%";
-    renderer.domElement.style.display = "block";
+    renderer.setSize(window.innerWidth, window.innerHeight);
     container.appendChild(renderer.domElement);
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
     const material = new THREE.ShaderMaterial({
       uniforms: {
         iTime: { value: 0 },
         iResolution: {
-          value: new THREE.Vector2(
-            window.innerWidth * dpr,
-            window.innerHeight * dpr,
-          ),
+          value: new THREE.Vector2(window.innerWidth, window.innerHeight),
         },
       },
       vertexShader: VERTEX_SHADER,
@@ -137,39 +118,25 @@ export default function AppBackground() {
     scene.add(mesh);
 
     let frameId = 0;
-    let running = true;
     const animate = () => {
-      if (!running) return;
       material.uniforms.iTime.value += 0.016;
       renderer.render(scene, camera);
       frameId = requestAnimationFrame(animate);
     };
     animate();
 
-    const onResize = () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      renderer.setSize(w, h, false);
-      material.uniforms.iResolution.value.set(w * dpr, h * dpr);
+    const handleResize = () => {
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      material.uniforms.iResolution.value.set(
+        window.innerWidth,
+        window.innerHeight,
+      );
     };
-    window.addEventListener("resize", onResize);
-
-    const onVisibility = () => {
-      if (document.hidden) {
-        running = false;
-        cancelAnimationFrame(frameId);
-      } else if (!running) {
-        running = true;
-        animate();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("resize", handleResize);
 
     return () => {
-      running = false;
       cancelAnimationFrame(frameId);
-      window.removeEventListener("resize", onResize);
-      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("resize", handleResize);
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
