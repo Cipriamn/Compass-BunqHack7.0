@@ -33,8 +33,26 @@ def _setup_trip_with_buckets(session, budget: str = "1000.00") -> Trip:
     )
     session.add(trip)
     session.flush()
-    budget_service.build_buckets_for_trip(session, trip)
+    budget_service.build_buckets_for_trip(
+        session,
+        trip,
+        buckets=[
+            ("Food", Decimal("0.00"), BucketCategory.FOOD),
+            ("Transport", Decimal("0.00"), BucketCategory.TRANSPORT),
+            ("Other", Decimal("0.00"), BucketCategory.OTHER),
+        ],
+    )
     return trip
+
+
+def _bucket_id(session, trip, category: BucketCategory) -> int:
+    from sqlmodel import select as sq_select
+    from app.models import Bucket
+    b = session.exec(
+        sq_select(Bucket).where(Bucket.trip_id == trip.id, Bucket.category == category)
+    ).first()
+    assert b is not None, f"no {category} bucket for trip {trip.id}"
+    return b.id  # type: ignore[return-value]
 
 
 def test_add_manual_transaction_deducts_from_bucket(db_session):
@@ -49,8 +67,10 @@ def test_add_manual_transaction_deducts_from_bucket(db_session):
         occurred_at=datetime.now(tz=timezone.utc),
     )
     totals = transaction_service.spent_per_bucket(db_session, trip)
-    assert totals[BucketCategory.FOOD] == Decimal("25.00")
-    assert totals[BucketCategory.OTHER] == Decimal("0.00")
+    food_id = _bucket_id(db_session, trip, BucketCategory.FOOD)
+    other_id = _bucket_id(db_session, trip, BucketCategory.OTHER)
+    assert totals[food_id] == Decimal("25.00")
+    assert totals[other_id] == Decimal("0.00")
 
 
 def test_split_transaction_reduces_share(db_session):
@@ -65,8 +85,9 @@ def test_split_transaction_reduces_share(db_session):
     )
     transaction_service.split_transaction(db_session, tx, ["Alex", "Sam"])
     totals = transaction_service.spent_per_bucket(db_session, trip)
+    food_id = _bucket_id(db_session, trip, BucketCategory.FOOD)
     # 60 / 3 = 20 each → user's share = 20
-    assert totals[BucketCategory.FOOD] == Decimal("20.00")
+    assert totals[food_id] == Decimal("20.00")
 
 
 def test_simulate_transactions_respect_seed(db_session):
