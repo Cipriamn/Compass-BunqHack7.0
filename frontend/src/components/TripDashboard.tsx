@@ -2,15 +2,43 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDashboard, syncTransactions } from "../api/trips";
 import { ApiError } from "../api/client";
-import type { TripDashboard as Dashboard } from "../types";
-import BudgetBucketCard from "./BudgetBucketCard";
+import type { BucketCategory, TripDashboard as Dashboard, Transaction } from "../types";
 import BucketEditor from "./BucketEditor";
 import PlannedExpenses from "./PlannedExpenses";
-import TransactionList from "./TransactionList";
 
 interface Props {
   tripId: number;
 }
+
+const CATEGORY_COLOR: Record<BucketCategory, string> = {
+  food: "#FF6A00",
+  transport: "#438FFF",
+  accommodation: "#40BF4A",
+  activities: "#438FFF",
+  shopping: "#9D50BB",
+  emergency: "#FF3B30",
+  other: "#6B7280",
+};
+
+const CATEGORY_BG: Record<BucketCategory, string> = {
+  food: "bg-bunq-accent/20",
+  transport: "bg-bunq-blue/20",
+  accommodation: "bg-bunq-green/20",
+  activities: "bg-bunq-blue/20",
+  shopping: "bg-bunq-purple/20",
+  emergency: "bg-bunq-danger/20",
+  other: "bg-white/10",
+};
+
+const CATEGORY_ICON: Record<BucketCategory, string> = {
+  food: "🍽",
+  transport: "🚆",
+  accommodation: "🏨",
+  activities: "🎟",
+  shopping: "🛍",
+  emergency: "🩺",
+  other: "✨",
+};
 
 export default function TripDashboard({ tripId }: Props) {
   const queryClient = useQueryClient();
@@ -26,7 +54,6 @@ export default function TripDashboard({ tripId }: Props) {
     }
   }, [error]);
 
-  // Auto-sync bunq transactions on mount (idempotent — deduplicates on bunq_payment_id).
   useEffect(() => {
     syncTransactions(tripId, { limit: 50 })
       .then(() => queryClient.invalidateQueries({ queryKey: ["trip", tripId, "dashboard"] }))
@@ -34,58 +61,182 @@ export default function TripDashboard({ tripId }: Props) {
   }, [tripId, queryClient]);
 
   if (isLoading) {
-    return <div className="card">Loading dashboard…</div>;
+    return (
+      <div className="p-6 text-white/40 text-sm">Loading dashboard…</div>
+    );
   }
   if (error || !data) {
     return (
-      <div className="card text-bunq-danger">
-        Could not load dashboard.{" "}
-        <button className="underline" onClick={() => refetch()}>
-          retry
-        </button>
+      <div className="p-6">
+        <div className="card text-bunq-danger text-sm">
+          Could not load dashboard.{" "}
+          <button className="underline" onClick={() => refetch()}>
+            retry
+          </button>
+        </div>
       </div>
     );
   }
 
   const dashboard: Dashboard = data;
   const { trip, buckets } = dashboard;
-  // Only show buckets that have a non-zero allocation — filters agent-memory orphans.
   const activeBuckets = buckets.filter((b) => Number(b.bucket.allocated) > 0);
   const hasBuckets = activeBuckets.length > 0;
 
   return (
-    <div className="space-y-6">
-      <TripHeader dashboard={dashboard} />
+    <div className="p-6 space-y-6">
+      {/* Trip header */}
+      <div className="flex items-start justify-between">
+        <div>
+          <div className="text-2xl font-bold text-white">{trip.name}</div>
+          <div className="text-sm text-white/40 mt-0.5">Budget Overview</div>
+        </div>
+        <div className="flex flex-wrap gap-1.5 justify-end">
+          {trip.destination && <span className="chip">📍 {trip.destination}</span>}
+          {trip.start_date && trip.end_date && (
+            <span className="chip">{trip.start_date} → {trip.end_date}</span>
+          )}
+        </div>
+      </div>
+
+      {/* Alerts */}
       {dashboard.alerts.length > 0 && (
-        <div className="card bg-bunq-amber/10 border-bunq-amber/40 space-y-1">
-          <div className="font-semibold text-bunq-amber">Heads up</div>
-          <ul className="list-disc list-inside text-sm">
+        <div className="card bg-bunq-amber/10 border-bunq-amber/30 space-y-1">
+          <div className="font-semibold text-bunq-amber text-sm">Heads up</div>
+          <ul className="list-disc list-inside text-sm text-white/70">
             {dashboard.alerts.map((a) => (
               <li key={a}>{a}</li>
             ))}
           </ul>
         </div>
       )}
-      {hasBuckets ? (
-        <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {activeBuckets.map((b) => (
-              <BudgetBucketCard key={b.bucket.id} tripId={tripId} summary={b} currency={trip.currency} />
-            ))}
-          </div>
-          <BucketEditor tripId={tripId} buckets={activeBuckets} currency={trip.currency} />
-        </>
-      ) : (
-        <div className="card text-sm text-bunq/70">
-          Once the agent has enough info, buckets will appear here. You can also ask the agent
-          to propose them directly.
+
+      {/* Stats row */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <StatCard label="Total budget" value={`${trip.total_budget ?? "—"} ${trip.currency}`} accent />
+        <StatCard label="Spent" value={`${dashboard.total_spent} ${trip.currency}`} />
+        <StatCard label="Remaining" value={`${dashboard.total_remaining} ${trip.currency}`} />
+        <StatCard
+          label="Daily safe spend"
+          value={dashboard.daily_safe_spend ? `${dashboard.daily_safe_spend} ${trip.currency}` : "—"}
+        />
+      </div>
+
+      {/* Two-column: envelopes + side info */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Envelopes */}
+        <div className="lg:col-span-2 space-y-4">
+          {hasBuckets ? (
+            <div className="card space-y-4">
+              <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase">
+                Envelopes
+              </div>
+              {activeBuckets.map((b) => {
+                const cat = b.bucket.category;
+                const pct = Math.min(100, Math.max(0, b.percent_spent));
+                const color = CATEGORY_COLOR[cat] ?? "#6B7280";
+                const bg = CATEGORY_BG[cat] ?? "bg-white/10";
+                const icon = CATEGORY_ICON[cat] ?? "✨";
+                const alert = pct >= 80;
+                return (
+                  <div key={b.bucket.id} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-sm">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`w-7 h-7 rounded-lg ${bg} flex items-center justify-center text-base`}
+                        >
+                          {icon}
+                        </span>
+                        <span className="font-medium text-white">{b.bucket.name}</span>
+                      </div>
+                      <div className="flex items-center gap-3 text-xs text-white/50">
+                        <span>
+                          {b.spent} / {b.bucket.allocated} {trip.currency}
+                        </span>
+                        <span
+                          className={`font-semibold ${alert ? "text-bunq-danger" : "text-white/60"}`}
+                        >
+                          {pct.toFixed(0)}% Used
+                        </span>
+                      </div>
+                    </div>
+                    <div className="h-1.5 bg-white/[0.08] rounded-full overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{ width: `${pct}%`, backgroundColor: color }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="card text-sm text-white/40">
+              Once the agent has enough info, budget envelopes will appear here.
+            </div>
+          )}
+
+          {/* Recent transactions */}
+          <RecentTransactions
+            transactions={dashboard.recent_transactions}
+            currency={trip.currency}
+          />
         </div>
+
+        {/* Side panel */}
+        <div className="space-y-4">
+          {/* Trip summary card */}
+          <div
+            className={`rounded-xl overflow-hidden border border-white/[0.08] bg-gradient-to-br ${tripGradient(trip.destination)} p-4 min-h-[160px] flex flex-col justify-between`}
+          >
+            <div className="text-white font-semibold">{trip.destination ?? trip.name}</div>
+            {dashboard.days_left != null && (
+              <div className="text-xs text-white/60">
+                Day{" "}
+                {Math.max(
+                  1,
+                  (trip.start_date
+                    ? Math.floor(
+                        (Date.now() - new Date(trip.start_date).getTime()) /
+                          (1000 * 60 * 60 * 24)
+                      ) + 1
+                    : 1)
+                )}{" "}
+                of {tripDuration(trip)}
+              </div>
+            )}
+          </div>
+
+          {/* Meta chips */}
+          <div className="card space-y-2 text-sm">
+            <div className="flex justify-between text-white/50">
+              <span>Style</span>
+              <span className="text-white capitalize">{trip.spending_style}</span>
+            </div>
+            <div className="flex justify-between text-white/50">
+              <span>Travellers</span>
+              <span className="text-white">{trip.companions}</span>
+            </div>
+            <div className="flex justify-between text-white/50">
+              <span>Buffer</span>
+              <span className="text-white">{trip.emergency_buffer_pct}%</span>
+            </div>
+            {dashboard.days_left != null && (
+              <div className="flex justify-between text-white/50">
+                <span>Days left</span>
+                <span className="text-white">{dashboard.days_left}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Budget editor */}
+      {hasBuckets && (
+        <BucketEditor tripId={tripId} buckets={activeBuckets} currency={trip.currency} />
       )}
-      <TransactionList
-        tripId={tripId}
-        transactions={dashboard.recent_transactions}
-        currency={trip.currency}
-      />
+
+      {/* Planned expenses */}
       <PlannedExpenses
         tripId={tripId}
         expenses={dashboard.planned_expenses}
@@ -95,60 +246,98 @@ export default function TripDashboard({ tripId }: Props) {
   );
 }
 
-function TripHeader({ dashboard }: { dashboard: Dashboard }) {
-  const { trip, total_spent, total_remaining, days_left, daily_safe_spend } = dashboard;
-  return (
-    <div className="card space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="text-xs text-bunq/60">Trip</div>
-          <div className="text-2xl font-semibold">{trip.name}</div>
-          <div className="text-sm text-bunq/70 flex flex-wrap gap-2 mt-1">
-            {trip.destination && <span className="chip">📍 {trip.destination}</span>}
-            {trip.start_date && trip.end_date && (
-              <span className="chip">
-                {trip.start_date} → {trip.end_date}
-              </span>
-            )}
-            <span className="chip">{trip.spending_style}</span>
-            <span className="chip">
-              {trip.companions} {trip.companions === 1 ? "traveller" : "travellers"}
-            </span>
-          </div>
-        </div>
-        <div className="text-right">
-          <div className="text-xs text-bunq/60">Total budget</div>
-          <div className="text-2xl font-semibold">
-            {trip.total_budget ?? "—"} {trip.currency}
-          </div>
-        </div>
-      </div>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <MetricCard label="Spent" value={`${total_spent} ${trip.currency}`} />
-        <MetricCard label="Remaining" value={`${total_remaining} ${trip.currency}`} accent />
-        <MetricCard label="Days left" value={days_left != null ? String(days_left) : "—"} />
-        <MetricCard
-          label="Daily safe spend"
-          value={daily_safe_spend ? `${daily_safe_spend} ${trip.currency}` : "—"}
-        />
-      </div>
-    </div>
-  );
-}
-
-function MetricCard({
+function StatCard({
   label,
   value,
-  accent = false,
+  accent,
 }: {
   label: string;
   value: string;
   accent?: boolean;
 }) {
   return (
-    <div className="rounded-xl bg-bunq-soft p-3">
-      <div className="text-xs text-bunq/60">{label}</div>
-      <div className={`text-lg font-semibold ${accent ? "text-bunq-accent" : ""}`}>{value}</div>
+    <div className="rounded-xl bg-bunq-soft border border-white/[0.08] p-3">
+      <div className="text-[11px] text-white/40 uppercase tracking-wide">{label}</div>
+      <div className={`text-base font-bold mt-0.5 ${accent ? "text-bunq-accent" : "text-white"}`}>
+        {value}
+      </div>
     </div>
   );
+}
+
+function RecentTransactions({
+  transactions,
+  currency,
+}: {
+  transactions: Transaction[];
+  currency: string;
+}) {
+  if (transactions.length === 0) return null;
+  return (
+    <div className="card space-y-3">
+      <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase">
+        Recent Transactions
+      </div>
+      {transactions.slice(0, 6).map((tx) => {
+        const cat = tx.category as BucketCategory;
+        const icon = CATEGORY_ICON[cat] ?? "✨";
+        const bg = CATEGORY_BG[cat] ?? "bg-white/10";
+        const isNeg = Number(tx.amount) < 0;
+        return (
+          <div key={tx.id} className="flex items-center gap-3">
+            <span className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center text-sm flex-shrink-0`}>
+              {icon}
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="text-sm text-white truncate">
+                {tx.merchant_name ?? tx.description ?? "Transaction"}
+              </div>
+              <div className="text-[11px] text-white/40 capitalize">
+                {tx.category} · {formatRelative(tx.occurred_at)}
+              </div>
+            </div>
+            <div className={`text-sm font-semibold flex-shrink-0 ${isNeg ? "text-white" : "text-bunq-green"}`}>
+              {isNeg ? "" : "+"}
+              {Number(tx.amount).toFixed(2)} {currency}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function formatRelative(dateStr: string): string {
+  const d = new Date(dateStr);
+  const now = Date.now();
+  const diff = now - d.getTime();
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return `${days}d ago`;
+}
+
+function tripGradient(destination: string | null): string {
+  if (!destination) return "from-zinc-900 to-zinc-800";
+  const key = destination.toLowerCase();
+  const map: Record<string, string> = {
+    tokyo: "from-purple-900 via-pink-900 to-orange-900",
+    paris: "from-blue-900 via-indigo-900 to-purple-900",
+    barcelona: "from-orange-900 via-red-900 to-pink-900",
+    berlin: "from-zinc-900 via-slate-800 to-zinc-900",
+    amsterdam: "from-teal-900 via-cyan-900 to-blue-900",
+    "new york": "from-slate-900 via-zinc-800 to-slate-900",
+    london: "from-stone-900 via-gray-800 to-stone-900",
+  };
+  for (const [k, v] of Object.entries(map)) {
+    if (key.includes(k)) return v;
+  }
+  return "from-indigo-900 via-purple-900 to-zinc-900";
+}
+
+function tripDuration(trip: { start_date: string | null; end_date: string | null }): number {
+  if (!trip.start_date || !trip.end_date) return 0;
+  const diff =
+    new Date(trip.end_date).getTime() - new Date(trip.start_date).getTime();
+  return Math.ceil(diff / (1000 * 60 * 60 * 24));
 }

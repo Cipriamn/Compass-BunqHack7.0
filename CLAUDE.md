@@ -21,7 +21,7 @@ source or `README.md`.
 cd backend && pip install -r requirements.txt
 cd frontend && npm install
 
-# Tests (31 passing as of the last commit)
+# Tests (34 passing as of the last commit)
 cd backend && python -m pytest -q
 
 # Backend — always from /workspaces/prr/backend so relative paths
@@ -47,6 +47,16 @@ ps aux | grep -E 'uvicorn|vite' | grep -v grep || echo clean
 
 ## Architecture highlights
 
+### Agent memory — three-layer context (`backend/app/agent/memory.py`)
+
+The agent maintains structured memory across turns:
+
+1. **TripBrief** — always-current DB snapshot (destination, dates, budget, buckets, companions, style). Built via `mem.build_brief(session, trip)` and rendered as a markdown block prepended to every LLM turn.
+2. **trip_notes** — prose field on `AgentSession`. Rules agent auto-generates it after each extraction; LLM agent calls `update_trip_notes` tool to write destination-aware notes. Saved via `mem.save_notes(session, trip, notes)`.
+3. **context_summary** — compressed history stored on `AgentSession.context_summary`. Triggered when total message chars exceed `CONTEXT_CHAR_LIMIT = 10_000`. Keeps last 6 messages verbatim; older messages are extractively summarised (no LLM call — 200-char truncation per message). Retrieved via `mem.get_llm_context(session, trip)`.
+
+`update_trip_notes` is registered in `tool_registry.py` and dispatched in the LLM agent. Add new memory-layer tools the same way.
+
 ### bunq integration is **protocol-based** (`BunqClientProtocol`)
 
 Every bunq call routes through `backend/app/integrations/`. Exactly one
@@ -57,6 +67,23 @@ payments, sugar-daddy top-up) so demos work with zero credentials.
 
 **Never add a second place that imports `bunq.sdk.*`.** If a tool needs
 a new endpoint, extend the protocol + both implementations.
+
+**bunq SDK 1.28+ renamed all endpoint classes** — every class now has an
+`ApiObject` suffix: `MonetaryAccount` → `MonetaryAccountApiObject`,
+`Payment` → `PaymentApiObject`, `RequestInquiry` → `RequestInquiryApiObject`.
+Model value objects similarly: `Amount` → `AmountObject`,
+`Pointer` → `PointerObject` (from `bunq.sdk.model.generated.object_`).
+
+The real SDK also returns `created` / `updated` timestamps as plain strings
+(`"YYYY-MM-DD HH:MM:SS.ffffff"`), not `datetime` objects. Parse them with
+`_parse_bunq_dt()` in `BunqRealClient`. The mock client uses real
+`datetime` objects; both shapes are handled there.
+
+**Trip creation auto-links the first available bunq account.** The POST
+`/api/trips` handler calls `client.list_accounts()` after flush and writes
+`trip.bunq_account_id` if accounts exist. Sync returns `[]` (not simulated
+data) when no account is linked — the mock client always has an account, so
+this only matters in no-credential environments.
 
 ### Agent layer is **provider-pluggable**, rules-by-default
 
@@ -174,6 +201,39 @@ whenever items is empty. Don't remove that guard.
 Tests exercise this via `reload_settings()` and the autouse env
 fixture.
 
+### pydantic-settings + `monkeypatch.delenv` = silent test contamination
+
+`pydantic-settings` reads `.env` files at model construction time.
+`monkeypatch.delenv("ANTHROPIC_API_KEY")` removes the key from the *process
+environment* but does **not** stop pydantic from picking it up from the
+`.env` file on the next `Settings()` call. This caused tests to hit the real
+Anthropic API when `ANTHROPIC_API_KEY` was set in `backend/.env`.
+
+Fix (in `conftest.py`):
+```python
+monkeypatch.setenv("ANTHROPIC_API_KEY", "")   # override, not delete
+monkeypatch.setenv("AGENT_PROVIDER", "rules")  # force rule-based
+reset_planner_agent()                          # clear cached singleton
+```
+
+Call `reset_planner_agent()` in **both** setup and teardown (use
+`yield`-style fixtures or `request.addfinalizer`). The agent singleton from
+one test leaks into the next otherwise.
+
+### Bucket allocation is **empty by default**
+
+`build_buckets_for_trip(session, trip)` with no `overrides` argument now
+creates all 7 category buckets at `Decimal("0.00")`. The STYLE_TEMPLATES
+percentage tables still exist for reference but are no longer applied
+automatically. The user (or LLM agent) owns all allocation decisions — the
+only way to set a non-zero amount is via an explicit agent tool call or the
+bucket editor UI.
+
+If you re-introduce auto-allocation you must update the tests in
+`test_budget_buckets.py` and `test_trip_flow.py` which assert `allocated == 0`.
+The `test_build_and_transfer_buckets` test manually seeds non-zero amounts
+before testing transfers.
+
 ### Haiku 4.5 + prompt caching
 
 Haiku 4.5's minimum cacheable prefix is **4096 tokens**. Our system
@@ -203,6 +263,9 @@ the wiring is in place for when the prompt grows. Check
   project was added. Safe to delete when it's in the way.
 - `feature/finn-shield-prototype` — unrelated earlier work from a
   different task. Keep separate; do not merge into `main`.
+- `feature/agent-memory-ux` — agent memory layer, empty-by-default
+  buckets, deletable buckets, auto-link bunq account, bunq SDK 1.28
+  migration, frontend 404 guard, `update_trip_notes` tool.
 
 ## Don't do this
 
@@ -218,3 +281,10 @@ the wiring is in place for when the prompt grows. Check
   uvicorn` first, then clean.
 - Don't import `bunq.sdk.*` outside `backend/app/integrations/`.
 - Don't add `from __future__ import annotations` to `app/models.py`.
+- Don't use `monkeypatch.delenv` for `ANTHROPIC_API_KEY` in tests — use
+  `monkeypatch.setenv("ANTHROPIC_API_KEY", "")` so pydantic-settings
+  can't fall back to the `.env` file.
+- Don't assume bunq SDK returns `datetime` objects — the real client
+  returns timestamps as strings. Use `_parse_bunq_dt()` in `BunqRealClient`.
+- Don't auto-allocate buckets from STYLE_TEMPLATES in `build_buckets_for_trip`.
+  Buckets start at zero; the agent or user fills them explicitly.

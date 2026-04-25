@@ -16,18 +16,59 @@
 
 @layer components {
   .card {
-    @apply bg-white rounded-2xl shadow-card border border-bunq-soft p-5;
+    @apply bg-bunq-soft rounded-xl border border-white/[0.08] p-5;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center rounded-xl bg-bunq text-white px-4 py-2 text-sm font-medium shadow-sm transition hover:bg-bunq/90 active:bg-bunq/80 disabled:opacity-60 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center rounded-xl bg-bunq-accent text-white px-5 py-3 text-sm font-semibold transition hover:bg-orange-500 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed;
   }
   .btn-ghost {
-    @apply inline-flex items-center justify-center rounded-xl bg-white text-bunq px-4 py-2 text-sm font-medium border border-bunq-soft transition hover:bg-bunq-soft;
+    @apply inline-flex items-center justify-center rounded-xl bg-white/10 text-white px-5 py-3 text-sm font-semibold border border-white/10 transition hover:bg-white/15;
   }
   .input {
-    @apply w-full rounded-xl border border-bunq-soft bg-white px-3 py-2 text-sm outline-none focus:border-bunq focus:ring-2 focus:ring-bunq/10;
+    @apply w-full rounded-xl border border-white/10 bg-bunq-surface-high px-3 py-2 text-sm text-white outline-none placeholder-white/30 focus:border-bunq-accent focus:ring-2 focus:ring-bunq-accent/20;
+    color-scheme: dark;
   }
   .chip {
-    @apply inline-flex items-center gap-1 rounded-full bg-bunq-soft text-xs px-2 py-0.5 text-bunq;
+    @apply inline-flex items-center gap-1 rounded-full bg-white/10 text-xs px-2 py-0.5 text-white/70;
   }
+  .rainbow-bar {
+    height: 4px;
+    background: linear-gradient(
+      90deg,
+      #ff6a00 0%,
+      #ffbb00 25%,
+      #40bf4a 50%,
+      #438fff 75%,
+      #9d50bb 100%
+    );
+  }
+}
+
+/* Slider track + thumb override for dark theme */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  border: none;
+  cursor: pointer;
 }
