@@ -6,6 +6,7 @@ import { Calendar, CreditCard, MapPin, Paperclip, Send } from "lucide-react";
 import { getMessages, getSuggestions, sendChat } from "../api/agent";
 import type { AgentMessage, Checklist, Trip } from "../types";
 import UploadDropzone from "./UploadDropzone";
+import WaveformVisualizer from "./WaveformVisualizer";
 
 function MicIcon() {
   return (
@@ -67,6 +68,9 @@ export default function TripAgentChat({
   const [error, setError] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingError, setRecordingError] = useState<string | null>(null);
+  // Held in state (not just a ref) so WaveformVisualizer re-renders when
+  // the stream attaches/detaches.
+  const [recordingStream, setRecordingStream] = useState<MediaStream | null>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -115,10 +119,12 @@ export default function TripAgentChat({
         const file = new File([blob], `voice_recording.${ext}`, { type: mimeType });
         setFiles((curr) => [...curr, file]);
         stream.getTracks().forEach((t) => t.stop());
+        setRecordingStream(null);
       };
 
       recorder.start();
       setIsRecording(true);
+      setRecordingStream(stream);
     } catch {
       setRecordingError("Microphone access denied.");
     }
@@ -217,9 +223,11 @@ export default function TripAgentChat({
         {recordingError && <div className="text-xs text-bunq-danger">{recordingError}</div>}
 
         {isRecording && (
-          <div className="flex items-center gap-2 text-xs text-red-400">
-            <span className="inline-block w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-            Recording… tap stop when done
+          <div className="flex items-center gap-3 text-xs text-red-300 rounded-xl border border-red-500/30 bg-red-500/[0.07] px-3 py-2">
+            <span className="inline-block w-2 h-2 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
+            <span className="flex-shrink-0">Recording</span>
+            <WaveformVisualizer stream={recordingStream} width={180} height={28} bars={28} />
+            <span className="ml-auto text-[10px] text-red-300/70 flex-shrink-0">tap stop when done</span>
           </div>
         )}
 
