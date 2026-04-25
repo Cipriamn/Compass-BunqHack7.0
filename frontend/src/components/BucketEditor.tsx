@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { updateBucket } from "../api/trips";
 import type { BucketCategory, BucketSummary } from "../types";
+import { CategoryIcon } from "./Icon";
 
 interface Props {
   tripId: number;
@@ -10,7 +11,7 @@ interface Props {
 }
 
 const CATEGORY_COLOR: Record<BucketCategory, string> = {
-  food: "#FF6A00",
+  food: "#AAFF00",
   transport: "#438FFF",
   accommodation: "#40BF4A",
   activities: "#438FFF",
@@ -19,15 +20,6 @@ const CATEGORY_COLOR: Record<BucketCategory, string> = {
   other: "#6B7280",
 };
 
-const CATEGORY_ICON: Record<BucketCategory, string> = {
-  food: "🍽",
-  transport: "🚆",
-  accommodation: "🏨",
-  activities: "🎟",
-  shopping: "🛍",
-  emergency: "🩺",
-  other: "✨",
-};
 
 const CATEGORY_BG: Record<BucketCategory, string> = {
   food: "bg-bunq-accent/20",
@@ -93,7 +85,6 @@ export default function BucketEditor({ tripId, buckets, currency }: Props) {
         {buckets.map((b) => {
           const cat = b.bucket.category as BucketCategory;
           const color = CATEGORY_COLOR[cat] ?? "#6B7280";
-          const icon = CATEGORY_ICON[cat] ?? "✨";
           const bg = CATEGORY_BG[cat] ?? "bg-white/10";
           const allocated = Number(b.bucket.allocated);
           const maxVal = Math.max(totalBudget, allocated * 1.5, 100);
@@ -102,8 +93,8 @@ export default function BucketEditor({ tripId, buckets, currency }: Props) {
           return (
             <div key={b.bucket.id} className="card space-y-3">
               <div className="flex items-start justify-between">
-                <span className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center text-base`}>
-                  {icon}
+                <span className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center`}>
+                  <CategoryIcon category={cat} className="h-4 w-4" />
                 </span>
                 <div className="text-lg font-bold text-white">
                   {currency === "EUR" ? "€" : currency}

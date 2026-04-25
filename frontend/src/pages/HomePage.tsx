@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { MapPin, Plane, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteTrip, listTrips } from "../api/trips";
 import type { Trip } from "../types";
@@ -142,8 +143,8 @@ export default function HomePage() {
 
               {/* Trip name */}
               <div className="mt-3 flex items-center gap-2">
-                <span className="w-6 h-6 rounded-full bg-bunq-accent flex items-center justify-center text-xs">
-                  ✈
+                <span className="w-6 h-6 rounded-full bg-bunq-accent flex items-center justify-center">
+                  <Plane className="h-3 w-3 text-white" aria-hidden />
                 </span>
                 <div>
                   <div className="font-semibold text-white">{activeTrip.name}</div>
@@ -207,9 +208,12 @@ function PastTripCard({
   onDelete: () => void;
 }) {
   return (
-    <button
-      className="text-left rounded-xl overflow-hidden border border-white/[0.08] group relative"
+    <div
+      role="button"
+      tabIndex={0}
+      className="text-left rounded-xl overflow-hidden border border-white/[0.08] group relative cursor-pointer"
       onClick={onOpen}
+      onKeyDown={(e) => e.key === "Enter" && onOpen()}
     >
       <div
         className={`bg-gradient-to-br ${tripGradient(trip.destination)} p-4 h-28 flex flex-col justify-between`}
@@ -226,22 +230,22 @@ function PastTripCard({
           )}
           {trip.destination && (
             <div className="text-xs text-bunq-accent/80 flex items-center gap-1 mt-0.5">
-              <span className="text-[10px]">📍</span>
+              <MapPin className="h-3 w-3" aria-hidden />
               {trip.destination}
             </div>
           )}
         </div>
       </div>
       <button
-        className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/60 rounded px-1.5 py-0.5 text-[10px] text-red-400"
+        className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/60 rounded p-1 text-red-400"
         onClick={(e) => {
           e.stopPropagation();
           onDelete();
         }}
       >
-        ✕
+        <X className="h-3 w-3" aria-hidden />
       </button>
-    </button>
+    </div>
   );
 }
 
