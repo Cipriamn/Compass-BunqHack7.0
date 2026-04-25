@@ -126,7 +126,11 @@ export default function TripDashboard({ tripId }: Props) {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatCard label="Total budget" value={`${trip.total_budget ?? "—"} ${trip.currency}`} accent />
         <StatCard label="Spent" value={`${dashboard.total_spent} ${trip.currency}`} />
-        <StatCard label="Remaining" value={`${dashboard.total_remaining} ${trip.currency}`} />
+        <StatCard
+          label="Remaining"
+          value={`${dashboard.total_remaining} ${trip.currency}`}
+          sub={Number(dashboard.unallocated) > 0.01 ? `${dashboard.unallocated} unallocated` : undefined}
+        />
         <StatCard
           label="Daily safe spend"
           value={dashboard.daily_safe_spend ? `${dashboard.daily_safe_spend} ${trip.currency}` : "—"}
@@ -267,10 +271,12 @@ function StatCard({
   label,
   value,
   accent,
+  sub,
 }: {
   label: string;
   value: string;
   accent?: boolean;
+  sub?: string;
 }) {
   return (
     <div className="rounded-xl bg-bunq-soft border border-white/[0.08] p-3">
@@ -278,6 +284,7 @@ function StatCard({
       <div className={`text-base font-bold mt-0.5 ${accent ? "text-bunq-accent" : "text-white"}`}>
         {value}
       </div>
+      {sub && <div className="text-[10px] text-white/30 mt-0.5">{sub}</div>}
     </div>
   );
 }

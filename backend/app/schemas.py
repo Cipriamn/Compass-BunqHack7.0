@@ -283,6 +283,7 @@ class TripDashboard(BaseModel):
     trip: TripRead
     total_spent: Decimal
     total_remaining: Decimal
+    unallocated: Decimal = Decimal("0.00")
     days_left: int | None
     daily_safe_spend: Decimal | None
     buckets: list[BucketSummary]

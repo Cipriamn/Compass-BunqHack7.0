@@ -84,6 +84,7 @@ export interface TripDashboard {
   trip: Trip;
   total_spent: string;
   total_remaining: string;
+  unallocated: string;
   days_left: number | null;
   daily_safe_spend: string | null;
   buckets: BucketSummary[];
