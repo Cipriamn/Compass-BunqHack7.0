@@ -5,6 +5,7 @@ import { apiGet } from "../api/client";
 import { listTrips } from "../api/trips";
 import { useTripStore } from "../store/useTripStore";
 import type { Trip } from "../types";
+import AppBackground from "./AppBackground";
 import Modal from "./Modal";
 import TripCreation from "./TripCreation";
 
@@ -93,7 +94,9 @@ export default function Layout({ children }: PropsWithChildren) {
   ];
 
   return (
-    <div className="flex h-screen bg-bunq-warm overflow-hidden">
+    <div className="flex h-screen overflow-hidden">
+      <AppBackground />
+
       <Modal open={showCreate} onClose={() => setShowCreate(false)} title="Create a trip" compact>
         <div className="p-5">
           <TripCreation
@@ -105,13 +108,16 @@ export default function Layout({ children }: PropsWithChildren) {
         </div>
       </Modal>
 
-      {/* Sidebar */}
-      <aside className="w-44 flex-shrink-0 flex flex-col bg-bunq-soft border-r border-white/[0.06]">
+      {/* Sidebar — glass surface with a subtle gradient divider on its right edge.
+          We don't use .glass-panel here because that adds a full border; the
+          sidebar is flush to the viewport edges, so we want only the right
+          hairline + the ::after gradient divider. */}
+      <aside className="sidebar-glass sidebar-divider relative w-44 flex-shrink-0 flex flex-col">
         {/* Logo */}
         <div className="px-4 pt-5 pb-4">
           <button onClick={goHome} className="block">
             <div className="flex items-center gap-2">
-              <span className="w-7 h-7 rounded-lg bg-bunq-accent flex items-center justify-center text-white text-xs font-bold">
+              <span className="w-7 h-7 rounded-lg bg-zinc-800/80 border border-white/15 flex items-center justify-center text-white text-xs font-bold">
                 C
               </span>
               <div>
@@ -135,11 +141,11 @@ export default function Layout({ children }: PropsWithChildren) {
               onClick={onClick}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors text-left ${
                 active
-                  ? "bg-bunq-accent/15 text-bunq-accent font-medium"
+                  ? "bg-white/10 text-white font-medium"
                   : "text-white/50 hover:text-white/80 hover:bg-white/[0.04]"
               }`}
             >
-              <span className={active ? "text-bunq-accent" : "text-white/40"}>{icon}</span>
+              <span className={active ? "text-white" : "text-white/40"}>{icon}</span>
               {label}
             </button>
           ))}
@@ -149,7 +155,7 @@ export default function Layout({ children }: PropsWithChildren) {
         <div className="px-3 pb-3">
           <button
             onClick={() => requestNewTrip()}
-            className="w-full flex items-center justify-center gap-2 rounded-xl bg-bunq-accent text-zinc-900 px-3 py-2.5 text-sm font-semibold transition hover:brightness-90 active:scale-[0.98]"
+            className="w-full flex items-center justify-center gap-2 rounded-xl bg-black text-white border border-white/15 px-3 py-2.5 text-sm font-semibold transition hover:bg-zinc-900 active:scale-[0.98]"
           >
             <Plus className="h-4 w-4" aria-hidden />
             New Trip

@@ -126,7 +126,8 @@ def afford_check(
     """Tell the user whether a hypothetical spend fits the budget.
 
     Returns: ``can_afford`` (bool), ``reason``, current bucket/remaining,
-    projected daily safe spend after the purchase.
+    and the trip's current unallocated pool (budget not yet assigned to any
+    bucket — a buffer the user can pull from to top up a tight bucket).
     """
     value = to_decimal(amount)
     if value is None or value <= 0:
@@ -161,7 +162,6 @@ def afford_check(
             reason = "total trip budget would be exceeded"
         else:
             reason = "fits within bucket and total remaining"
-        daily = trip_service.daily_safe_spend(trip, projected_total)
         return ok(
             {
                 "can_afford": can_afford and (projected_bucket >= 0 if bucket else True),
@@ -170,7 +170,7 @@ def afford_check(
                 "bucket": BucketRead.model_validate(bucket.bucket).model_dump(mode="json") if bucket else None,
                 "bucket_remaining_after": float(projected_bucket),
                 "total_remaining_after": float(projected_total),
-                "projected_daily_safe_spend": float(daily) if daily is not None else None,
+                "unallocated": float(dashboard.unallocated),
             }
         )
 
@@ -185,8 +185,13 @@ def simulate_spend(
     return afford_check(trip_id, amount, category=category)
 
 
-def daily_safe_spend(trip_id: int) -> dict[str, Any]:
-    """Return the current daily safe-spend for the trip."""
+def unallocated_funds(trip_id: int) -> dict[str, Any]:
+    """Return the trip's unallocated money — total budget not yet assigned to any bucket.
+
+    This is the user's flexible buffer: money that has been earmarked for the
+    trip but doesn't belong to a specific category yet. Recommend the user
+    distribute it into buckets (or leave it as a safety cushion).
+    """
     with open_session() as session:
         trip = require_trip(session, trip_id)
         if not trip:
@@ -194,11 +199,10 @@ def daily_safe_spend(trip_id: int) -> dict[str, Any]:
         dashboard = trip_service.build_dashboard(session, trip)
         return ok(
             {
-                "daily_safe_spend": float(dashboard.daily_safe_spend)
-                if dashboard.daily_safe_spend is not None
-                else None,
-                "days_left": dashboard.days_left,
+                "unallocated": float(dashboard.unallocated),
+                "total_budget": float(trip.total_budget) if trip.total_budget is not None else None,
                 "total_remaining": float(dashboard.total_remaining),
+                "days_left": dashboard.days_left,
                 "currency": trip.currency,
             }
         )

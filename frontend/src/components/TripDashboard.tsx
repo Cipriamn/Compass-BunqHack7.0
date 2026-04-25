@@ -1,44 +1,25 @@
-import { useEffect } from "react";
-import { MapPin } from "lucide-react";
+import { useEffect, useState } from "react";
+import { MapPin, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDashboard, syncTransactions } from "../api/trips";
 import { ApiError } from "../api/client";
-import type { BucketCategory, TripDashboard as Dashboard, Transaction } from "../types";
+import type { TripDashboard as Dashboard } from "../types";
 import BucketEditor from "./BucketEditor";
+import BudgetBucketCard from "./BudgetBucketCard";
 import BunqTravelFeatures from "./BunqTravelFeatures";
 import LiveTransactionFeed from "./LiveTransactionFeed";
-import PlannedExpenses from "./PlannedExpenses";
 import { useTripStore } from "../store/useTripStore";
-import { CategoryIcon } from "./Icon";
 
 interface Props {
   tripId: number;
 }
 
-const CATEGORY_COLOR: Record<BucketCategory, string> = {
-  food: "#AAFF00",
-  transport: "#438FFF",
-  accommodation: "#40BF4A",
-  activities: "#438FFF",
-  shopping: "#9D50BB",
-  emergency: "#FF3B30",
-  other: "#6B7280",
-};
-
-const CATEGORY_BG: Record<BucketCategory, string> = {
-  food: "bg-bunq-accent/20",
-  transport: "bg-bunq-blue/20",
-  accommodation: "bg-bunq-green/20",
-  activities: "bg-bunq-blue/20",
-  shopping: "bg-bunq-purple/20",
-  emergency: "bg-bunq-danger/20",
-  other: "bg-white/10",
-};
-
 
 export default function TripDashboard({ tripId }: Props) {
   const queryClient = useQueryClient();
   const openChat = useTripStore((s) => s.openChat);
+  const setPendingChatMessage = useTripStore((s) => s.setPendingChatMessage);
+  const [alertsDismissed, setAlertsDismissed] = useState(false);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["trip", tripId, "dashboard"],
     queryFn: () => getDashboard(tripId),
@@ -93,13 +74,18 @@ export default function TripDashboard({ tripId }: Props) {
   const { trip, buckets } = dashboard;
   const activeBuckets = buckets;
   const hasBuckets = buckets.length > 0;
+  // When the bucket grid is short (≤ 4 buckets = at most 2 rows) the side
+  // panel column ends up taller than the feed needs vertically, so the feed
+  // looks awkwardly squeezed. Pull it out into a full-width row below the
+  // grid where it can stretch horizontally instead.
+  const stackTransactions = activeBuckets.length > 0 && activeBuckets.length <= 4;
 
   return (
     <div className="p-6 space-y-6">
       {/* Trip header */}
-      <div className="flex items-start justify-between">
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <div className="text-2xl font-bold text-white">{trip.name}</div>
+          <div className="text-2xl font-bold text-white leading-tight">{trip.name}</div>
           <div className="text-sm text-white/40 mt-0.5">Budget Overview</div>
         </div>
         <div className="flex flex-wrap gap-1.5 justify-end">
@@ -114,18 +100,31 @@ export default function TripDashboard({ tripId }: Props) {
         </div>
       </div>
 
-      {/* Alerts */}
-      {dashboard.alerts.length > 0 && (
+      {/* Alerts — dismissible amber banner with a one-click rebalance ask */}
+      {dashboard.alerts.length > 0 && !alertsDismissed && (
         <div className="card bg-bunq-amber/10 border-bunq-amber/30 space-y-1">
           <div className="flex items-center justify-between">
             <div className="font-semibold text-bunq-amber text-sm">Heads up</div>
-            <button
-              type="button"
-              onClick={openChat}
-              className="text-xs text-bunq-amber/80 hover:text-bunq-amber underline underline-offset-2 transition-colors"
-            >
-              Suggest rebalancing →
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingChatMessage("suggest rebalance");
+                  openChat();
+                }}
+                className="text-xs text-bunq-amber/80 hover:text-bunq-amber underline underline-offset-2 transition-colors"
+              >
+                Suggest rebalancing →
+              </button>
+              <button
+                type="button"
+                onClick={() => setAlertsDismissed(true)}
+                className="text-white/30 hover:text-white/70 transition-colors"
+                aria-label="Dismiss"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
           <ul className="list-disc list-inside text-sm text-white/70">
             {dashboard.alerts.map((a) => (
@@ -142,75 +141,52 @@ export default function TripDashboard({ tripId }: Props) {
         <StatCard
           label="Remaining"
           value={`${dashboard.total_remaining} ${trip.currency}`}
-          sub={Number(dashboard.unallocated) > 0.01 ? `${dashboard.unallocated} unallocated` : undefined}
         />
         <StatCard
-          label="Daily safe spend"
-          value={dashboard.daily_safe_spend ? `${dashboard.daily_safe_spend} ${trip.currency}` : "—"}
+          label="Unallocated"
+          value={
+            Number(dashboard.unallocated) > 0.01
+              ? `${dashboard.unallocated} ${trip.currency}`
+              : "—"
+          }
+          sub={
+            Number(dashboard.unallocated) > 0.01
+              ? "not yet in a bucket"
+              : undefined
+          }
         />
       </div>
 
       {/* Two-column: envelopes + side info */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Envelopes */}
+        {/* Envelopes — bucket cards with hover-reveal accent overlay */}
         <div className="lg:col-span-2 space-y-4">
           {hasBuckets ? (
-            <div className="card space-y-4">
-              <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase">
+            <div className="space-y-3">
+              <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase px-1">
                 Envelopes
               </div>
-              {activeBuckets.map((b) => {
-                const cat = b.bucket.category;
-                const pct = Math.min(100, Math.max(0, b.percent_spent));
-                const color = CATEGORY_COLOR[cat] ?? "#6B7280";
-                const bg = CATEGORY_BG[cat] ?? "bg-white/10";
-                const alert = pct >= 80;
-                return (
-                  <div key={b.bucket.id} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-sm">
-                      <div className="flex items-center gap-2">
-                        <span className={`w-7 h-7 rounded-lg ${bg} flex items-center justify-center`}>
-                          <CategoryIcon category={cat} className="h-4 w-4" />
-                        </span>
-                        <span className="font-medium text-white">{b.bucket.name}</span>
-                      </div>
-                      <div className="flex items-center gap-3 text-xs text-white/50">
-                        <span>
-                          {b.spent} / {b.bucket.allocated} {trip.currency}
-                        </span>
-                        <span
-                          className={`font-semibold ${alert ? "text-bunq-danger" : "text-white/60"}`}
-                        >
-                          {pct.toFixed(0)}% Used
-                        </span>
-                      </div>
-                    </div>
-                    <div className="h-1.5 bg-white/[0.08] rounded-full overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-500"
-                        style={{ width: `${pct}%`, backgroundColor: color }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {activeBuckets.map((b) => (
+                  <BudgetBucketCard
+                    key={b.bucket.id}
+                    tripId={tripId}
+                    summary={b}
+                    currency={trip.currency}
+                  />
+                ))}
+              </div>
             </div>
           ) : (
             <div className="card text-sm text-white/40">
               Once the agent has enough info, budget envelopes will appear here.
             </div>
           )}
-
-          {/* Live transaction feed */}
-          <LiveTransactionFeed
-            tripId={tripId}
-            recentTransactions={dashboard.recent_transactions}
-            currency={trip.currency}
-          />
         </div>
 
-        {/* Side panel */}
-        <div className="space-y-4">
+        {/* Side panel — flex column so the live transaction feed can fill
+            whatever vertical space the bucket grid leaves on the left. */}
+        <div className="flex flex-col gap-4 min-h-0">
           {/* Trip summary card */}
           <div
             className={`rounded-xl overflow-hidden border border-white/[0.08] bg-gradient-to-br ${tripGradient(trip.destination)} p-4 min-h-[160px] flex flex-col justify-between`}
@@ -254,8 +230,30 @@ export default function TripDashboard({ tripId }: Props) {
               </div>
             )}
           </div>
+
+          {/* Live transaction feed — kept as its own card so the meta chips
+              above remain a tight glance-able panel. Only rendered here
+              when there are enough envelopes to make a tall side panel;
+              otherwise it moves to a full-width row below the grid. */}
+          {!stackTransactions && (
+            <LiveTransactionFeed
+              tripId={tripId}
+              recentTransactions={dashboard.recent_transactions}
+              currency={trip.currency}
+            />
+          )}
         </div>
       </div>
+
+      {/* Few envelopes → feed stretches horizontally across the full width
+          below the grid so it doesn't sit awkwardly in a short side panel. */}
+      {stackTransactions && (
+        <LiveTransactionFeed
+          tripId={tripId}
+          recentTransactions={dashboard.recent_transactions}
+          currency={trip.currency}
+        />
+      )}
 
       <BunqTravelFeatures />
 
@@ -270,13 +268,6 @@ export default function TripDashboard({ tripId }: Props) {
             totalSpent={Number(dashboard.total_spent)}
           />
         )}
-
-        {/* Planned expenses */}
-        <PlannedExpenses
-          tripId={tripId}
-          expenses={dashboard.planned_expenses}
-          currency={trip.currency}
-        />
       </div>
     </div>
   );
@@ -293,35 +284,29 @@ function StatCard({
   accent?: boolean;
   sub?: string;
 }) {
+  // All cards share the same neutral grey surface; only the value text on
+  // the "active" card pops in purple to mark it as the highlighted stat.
+  const wrapper =
+    "rounded-xl border border-white/[0.06] bg-white/[0.04] p-3 backdrop-blur-md";
+  const valueClass = `text-base font-bold mt-0.5 ${accent ? "text-white" : "text-white/85"}`;
+
   return (
-    <div className="rounded-xl bg-bunq-soft border border-white/[0.08] p-3">
+    <div className={wrapper}>
       <div className="text-[11px] text-white/40 uppercase tracking-wide">{label}</div>
-      <div className={`text-base font-bold mt-0.5 ${accent ? "text-bunq-accent" : "text-white"}`}>
-        {value}
-      </div>
+      <div className={valueClass}>{value}</div>
       {sub && <div className="text-[10px] text-white/30 mt-0.5">{sub}</div>}
     </div>
   );
 }
 
 
-function formatRelative(dateStr: string): string {
-  const d = new Date(dateStr);
-  const now = Date.now();
-  const diff = now - d.getTime();
-  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-  if (days === 0) return "Today";
-  if (days === 1) return "Yesterday";
-  return `${days}d ago`;
-}
-
 function tripGradient(destination: string | null): string {
   if (!destination) return "from-zinc-900 to-zinc-800";
   const key = destination.toLowerCase();
   const map: Record<string, string> = {
-    tokyo: "from-purple-900 via-pink-900 to-orange-900",
-    paris: "from-blue-900 via-indigo-900 to-purple-900",
-    barcelona: "from-orange-900 via-red-900 to-pink-900",
+    tokyo: "from-purple-900 via-violet-900 to-zinc-900",
+    paris: "from-indigo-900 via-purple-900 to-zinc-900",
+    barcelona: "from-violet-900 via-purple-800 to-zinc-900",
     berlin: "from-zinc-900 via-slate-800 to-zinc-900",
     amsterdam: "from-teal-900 via-cyan-900 to-blue-900",
     "new york": "from-slate-900 via-zinc-800 to-slate-900",

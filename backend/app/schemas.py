@@ -290,7 +290,6 @@ class TripDashboard(BaseModel):
     total_remaining: Decimal
     unallocated: Decimal = Decimal("0.00")
     days_left: int | None
-    daily_safe_spend: Decimal | None
     buckets: list[BucketSummary]
     recent_transactions: list[TransactionRead]
     planned_expenses: list[PlannedExpenseRead]

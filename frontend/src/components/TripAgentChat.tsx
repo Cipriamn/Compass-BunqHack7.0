@@ -2,10 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Calendar, CreditCard, MapPin, Paperclip } from "lucide-react";
+import {
+  Calendar,
+  CreditCard,
+  FileText,
+  Image as ImageIcon,
+  MapPin,
+  Mic,
+  Paperclip,
+  Send,
+  type LucideIcon,
+} from "lucide-react";
 import { getMessages, getSuggestions, sendChat } from "../api/agent";
 import type { AgentMessage, Checklist, Trip } from "../types";
+import { useTripStore } from "../store/useTripStore";
 import UploadDropzone from "./UploadDropzone";
+import VoiceAttachment from "./VoiceAttachment";
+import WaveformVisualizer from "./WaveformVisualizer";
 
 function MicIcon() {
   return (
@@ -42,6 +55,42 @@ interface ExtractedFacts {
 }
 
 
+interface Attachment {
+  kind: string;
+  filename: string;
+}
+
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp"]);
+const AUDIO_EXTS = new Set(["webm", "ogg", "mp3", "wav", "m4a", "aac", "flac"]);
+
+/**
+ * The backend appends "[kind: filename]" tokens to user message content
+ * for any uploaded files. Pull them out so we can render the message text
+ * cleanly and show the attachments as icon chips below the bubble.
+ */
+function parseUserMessage(content: string): {
+  text: string;
+  attachments: Attachment[];
+} {
+  const re = /\s*\[([^:\]]+):\s*([^\]]+)\]/g;
+  const attachments: Attachment[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(content)) !== null) {
+    attachments.push({ kind: match[1].trim(), filename: match[2].trim() });
+  }
+  let text = content.replace(re, "").trim();
+  if (text === "Uploaded document(s)") text = "";
+  return { text, attachments };
+}
+
+function attachmentIcon(att: Attachment): LucideIcon {
+  const ext = att.filename.split(".").pop()?.toLowerCase() ?? "";
+  const kind = att.kind.toLowerCase();
+  if (kind === "image" || IMAGE_EXTS.has(ext)) return ImageIcon;
+  if (kind === "voice" || kind === "audio" || AUDIO_EXTS.has(ext)) return Mic;
+  return FileText;
+}
+
 function parseBlueprint(message: AgentMessage): ExtractedFacts | null {
   if (!message.extracted_json || message.role !== "assistant") return null;
   try {
@@ -67,9 +116,14 @@ export default function TripAgentChat({
   const [error, setError] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingError, setRecordingError] = useState<string | null>(null);
+  // Held in state (not just a ref) so WaveformVisualizer re-renders when
+  // the stream attaches/detaches.
+  const [recordingStream, setRecordingStream] = useState<MediaStream | null>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const pendingChatMessage = useTripStore((s) => s.pendingChatMessage);
+  const setPendingChatMessage = useTripStore((s) => s.setPendingChatMessage);
 
   const messagesQuery = useQuery({
     queryKey: ["trip", tripId, "messages"],
@@ -84,6 +138,25 @@ export default function TripAgentChat({
       behavior: "smooth",
     });
   }, [messages.length, pending]);
+
+  useEffect(() => {
+    if (!pendingChatMessage) return;
+    setPendingChatMessage(null);
+    const msgToSend = pendingChatMessage;
+    setPending(true);
+    setError(null);
+    sendChat(tripId, msgToSend, [])
+      .then((response) => {
+        onTripUpdated?.(response.trip);
+        onChecklistUpdated?.(response.checklist);
+        queryClient.invalidateQueries({ queryKey: ["trip", tripId, "messages"] });
+        queryClient.invalidateQueries({ queryKey: ["trip", tripId, "dashboard"] });
+        queryClient.invalidateQueries({ queryKey: ["trip", tripId, "checklist"] });
+        queryClient.invalidateQueries({ queryKey: ["trip", tripId, "suggestions"] });
+      })
+      .catch(() => setError("Something went wrong. Is the backend running?"))
+      .finally(() => setPending(false));
+  }, [pendingChatMessage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const suggestionsQuery = useQuery({
     queryKey: ["trip", tripId, "suggestions"],
@@ -115,10 +188,12 @@ export default function TripAgentChat({
         const file = new File([blob], `voice_recording.${ext}`, { type: mimeType });
         setFiles((curr) => [...curr, file]);
         stream.getTracks().forEach((t) => t.stop());
+        setRecordingStream(null);
       };
 
       recorder.start();
       setIsRecording(true);
+      setRecordingStream(stream);
     } catch {
       setRecordingError("Microphone access denied.");
     }
@@ -153,17 +228,17 @@ export default function TripAgentChat({
   };
 
   return (
-    <div className="flex flex-col h-full bg-bunq-warm">
+    <div className={embedded ? "flex flex-col h-full" : "flex flex-col h-full glass-chat rounded-2xl"}>
       {/* Message list */}
       <div
         ref={messagesRef}
         className="flex-1 min-h-0 overflow-y-auto px-5 py-6 space-y-4"
       >
         {messagesQuery.isLoading && (
-          <div className="text-sm text-white/30 text-center">Loading…</div>
+          <div className="text-sm text-white/40 text-center">Loading…</div>
         )}
         {messages.length === 0 && !messagesQuery.isLoading && (
-          <div className="text-sm text-white/40 text-center py-8 max-w-xs mx-auto">
+          <div className="text-sm text-white/50 text-center py-8 max-w-xs mx-auto">
             Tell me about the trip — destination, dates, budget, who you're travelling with.
             You can also drop in a flight or hotel screenshot.
           </div>
@@ -173,22 +248,22 @@ export default function TripAgentChat({
         ))}
         {pending && (
           <div className="flex justify-start">
-            <div className="bg-bunq-soft border border-white/[0.08] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/50">
+            <div className="glass-bubble-assistant rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/60">
               <span className="animate-pulse">Thinking…</span>
             </div>
           </div>
         )}
       </div>
 
-      {/* Input area */}
-      <div className="border-t border-white/[0.08] px-4 py-3 space-y-2 bg-bunq-soft/50">
+      {/* Input area — sits inside the glass shell, separated by a subtle hairline. */}
+      <div className="border-t border-white/[0.08] px-4 py-3 space-y-2">
         {/* Quick suggestions */}
         <div className="flex flex-wrap gap-1.5">
           {suggestions.map((s: string) => (
             <button
               key={s}
               type="button"
-              className="text-xs rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-white/50 hover:text-white hover:border-white/20 transition-colors"
+              className="text-xs rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-white/70 backdrop-blur-sm hover:text-white hover:border-white/25 hover:bg-white/[0.1] transition-colors"
               onClick={() => setMessage(s)}
             >
               {s}
@@ -196,22 +271,35 @@ export default function TripAgentChat({
           ))}
         </div>
 
-        <UploadDropzone onFiles={(f) => setFiles((curr) => [...curr, ...f])} disabled={pending} />
-
         {files.length > 0 && (
-          <ul className="text-xs text-white/50 space-y-0.5">
-            {files.map((f, i) => (
-              <li key={i} className="flex justify-between">
-                <span className="flex items-center gap-1"><Paperclip className="h-3 w-3" aria-hidden /> {f.name}</span>
-                <button
-                  type="button"
-                  onClick={() => setFiles((curr) => curr.filter((_, idx) => idx !== i))}
-                  className="text-bunq-danger"
-                >
-                  remove
-                </button>
-              </li>
-            ))}
+          <ul className="text-xs text-white/60 space-y-1.5">
+            {files.map((f, i) => {
+              const remove = () =>
+                setFiles((curr) => curr.filter((_, idx) => idx !== i));
+              const isAudio =
+                f.type.startsWith("audio/") ||
+                /\.(webm|ogg|mp3|wav|m4a)$/i.test(f.name);
+              return (
+                <li key={i}>
+                  {isAudio ? (
+                    <VoiceAttachment file={f} onRemove={remove} />
+                  ) : (
+                    <div className="flex justify-between">
+                      <span className="flex items-center gap-1">
+                        <Paperclip className="h-3 w-3" aria-hidden /> {f.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={remove}
+                        className="text-bunq-danger"
+                      >
+                        remove
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
 
@@ -219,15 +307,17 @@ export default function TripAgentChat({
         {recordingError && <div className="text-xs text-bunq-danger">{recordingError}</div>}
 
         {isRecording && (
-          <div className="flex items-center gap-2 text-xs text-red-400">
-            <span className="inline-block w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-            Recording… tap stop when done
+          <div className="flex items-center gap-3 text-xs text-red-300 rounded-xl border border-red-500/30 bg-red-500/[0.07] px-3 py-2">
+            <span className="inline-block w-2 h-2 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
+            <span className="flex-shrink-0">Recording</span>
+            <WaveformVisualizer stream={recordingStream} width={180} height={28} bars={28} />
+            <span className="ml-auto text-[10px] text-red-300/70 flex-shrink-0">tap stop when done</span>
           </div>
         )}
 
         <div className="flex gap-2">
           <textarea
-            className="input resize-none flex-1 text-sm"
+            className="glass-input resize-none flex-1 text-sm"
             rows={2}
             placeholder="Type anything — destination, dates, budget…"
             value={message}
@@ -240,13 +330,14 @@ export default function TripAgentChat({
             }}
           />
           <div className="flex flex-col gap-2 self-end">
+            <UploadDropzone onFiles={(f) => setFiles((curr) => [...curr, ...f])} disabled={pending} />
             <button
               type="button"
               title={isRecording ? "Stop recording" : "Record voice message"}
-              className={`flex items-center justify-center w-10 h-10 rounded-xl border transition-colors ${
+              className={`flex items-center justify-center w-10 h-10 rounded-xl border backdrop-blur-sm transition-colors ${
                 isRecording
-                  ? "bg-red-500/20 border-red-500/60 text-red-400 hover:bg-red-500/30"
-                  : "bg-white/[0.04] border-white/10 text-white/50 hover:text-white hover:border-white/20"
+                  ? "bg-red-500/20 border-red-500/60 text-red-300 hover:bg-red-500/30"
+                  : "bg-white/[0.06] border-white/10 text-white/70 hover:text-white hover:border-white/25 hover:bg-white/[0.1]"
               }`}
               onClick={isRecording ? stopRecording : startRecording}
               disabled={pending}
@@ -254,15 +345,22 @@ export default function TripAgentChat({
               {isRecording ? <StopIcon /> : <MicIcon />}
             </button>
             <button
-              className="btn-primary px-5 py-2.5 text-sm"
+              type="button"
+              title="Send"
+              aria-label="Send"
+              className="flex items-center justify-center w-10 h-10 rounded-xl bg-black text-white border border-white/15 transition-colors hover:bg-zinc-900 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
               onClick={send}
               disabled={pending || isRecording}
             >
-              {pending ? "…" : "Send"}
+              {pending ? (
+                <span className="text-xs">…</span>
+              ) : (
+                <Send className="h-4 w-4" aria-hidden />
+              )}
             </button>
           </div>
         </div>
-        <div className="text-[10px] text-white/20 text-right">Cmd/Ctrl + Enter to send</div>
+        <div className="text-[10px] text-white/30 text-right">Cmd/Ctrl + Enter to send</div>
       </div>
     </div>
   );
@@ -273,10 +371,32 @@ function MessageBubble({ message }: { message: AgentMessage }) {
   const blueprint = parseBlueprint(message);
 
   if (isUser) {
+    const { text, attachments } = parseUserMessage(message.content);
     return (
       <div className="flex justify-end">
-        <div className="max-w-[78%] bg-bunq-surface-high border border-white/[0.08] rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
-          {message.content}
+        <div className="flex flex-col items-end gap-1.5 max-w-[78%]">
+          {text && (
+            <div className="glass-bubble-user rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
+              {text}
+            </div>
+          )}
+          {attachments.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 justify-end">
+              {attachments.map((att, i) => {
+                const IconCmp = attachmentIcon(att);
+                return (
+                  <span
+                    key={i}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2 py-1 text-[11px] text-white/80 max-w-[220px]"
+                    title={`${att.kind}: ${att.filename}`}
+                  >
+                    <IconCmp className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
+                    <span className="truncate">{att.filename}</span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -285,7 +405,7 @@ function MessageBubble({ message }: { message: AgentMessage }) {
   return (
     <div className="flex justify-start flex-col gap-2 max-w-[85%]">
       {/* Text reply */}
-      <div className="bg-bunq-soft border border-white/[0.08] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/90 prose prose-invert prose-sm max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-headings:text-white prose-a:text-bunq-accent prose-strong:text-white prose-code:text-bunq-accent prose-code:bg-white/10 prose-code:px-1 prose-code:rounded prose-pre:bg-white/5 prose-pre:border prose-pre:border-white/10">
+      <div className="glass-bubble-assistant rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/90 prose prose-invert prose-sm max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-headings:text-white prose-a:text-bunq-accent prose-strong:text-white prose-code:text-bunq-accent prose-code:bg-white/10 prose-code:px-1 prose-code:rounded prose-pre:bg-white/5 prose-pre:border prose-pre:border-white/10">
         <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
       </div>
 
@@ -297,7 +417,7 @@ function MessageBubble({ message }: { message: AgentMessage }) {
 
 function BlueprintCard({ facts }: { facts: ExtractedFacts }) {
   return (
-    <div className="rounded-xl border border-bunq-accent/40 bg-bunq-soft p-4 space-y-3">
+    <div className="glass-bubble-assistant rounded-xl border border-bunq-accent/40 p-4 space-y-3">
       <div className="font-bold text-white text-base">Trip Blueprint</div>
 
       <div className="grid grid-cols-2 gap-3 text-xs">

@@ -177,11 +177,17 @@ class PlannerAgent:
             )
         data = result["data"]
         verdict = "Yes" if data["can_afford"] else "Probably not"
+        unallocated = data.get("unallocated") or 0
+        unallocated_note = (
+            f" You still have {unallocated:.2f} {trip.currency} unallocated to pull from if needed."
+            if unallocated and unallocated > 0
+            else ""
+        )
         return (
             f"{verdict} — spending {amount} {trip.currency} on {data['category']} would leave "
             f"{data['bucket_remaining_after']:.2f} in that bucket and "
-            f"{data['total_remaining_after']:.2f} overall "
-            f"({data.get('projected_daily_safe_spend') or '—'} per day left). "
+            f"{data['total_remaining_after']:.2f} overall."
+            f"{unallocated_note} "
             f"Reason: {data['reason']}."
         )
 
