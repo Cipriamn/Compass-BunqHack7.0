@@ -64,9 +64,11 @@ export default function LiveTransactionFeed({ tripId, recentTransactions, curren
   }, []);
 
   return (
-    <div className="card space-y-4">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+    // flex-1 + min-h-0 lets the card stretch to fill the side-panel column
+    // while keeping the inner list scrollable instead of expanding the card.
+    <div className="card flex flex-col flex-1 min-h-0 gap-4">
+      {/* Header (fixed) */}
+      <div className="flex items-center justify-between flex-shrink-0">
         <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase">
           Live Transactions
         </div>
@@ -86,15 +88,17 @@ export default function LiveTransactionFeed({ tripId, recentTransactions, curren
         </button>
       </div>
 
-      {error && <div className="text-xs text-bunq-danger">{error}</div>}
+      {error && <div className="text-xs text-bunq-danger flex-shrink-0">{error}</div>}
 
       {recentTransactions.length === 0 ? (
         <div className="text-sm text-white/30 text-center py-4">
           No transactions yet — simulate an incoming payment above.
         </div>
       ) : (
-        <div className="space-y-2">
-          {recentTransactions.slice(0, 8).map((tx) => {
+        // flex-1 + min-h-0 + overflow-y-auto = the list scrolls inside the
+        // card; -mr-2 + pr-2 gives the scrollbar room without shifting rows.
+        <div className="flex-1 min-h-0 overflow-y-auto scroll-themed -mr-2 pr-2 space-y-2">
+          {recentTransactions.map((tx) => {
             const cat = tx.category as BucketCategory;
             const bg = CATEGORY_BG[cat] ?? "bg-white/10";
             const isNeg = Number(tx.amount) < 0;

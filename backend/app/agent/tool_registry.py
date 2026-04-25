@@ -45,7 +45,11 @@ _SPECS: list[ToolSpec] = [
     ToolSpec("split_transaction", "Split a transaction with companions.", transaction_tools.split_transaction),
     ToolSpec("afford_check", "Check if a hypothetical spend is safe.", transaction_tools.afford_check),
     ToolSpec("simulate_spend", "Preview the impact of a hypothetical spend.", transaction_tools.simulate_spend),
-    ToolSpec("daily_safe_spend", "Return the current daily safe-spend.", transaction_tools.daily_safe_spend),
+    ToolSpec(
+        "unallocated_funds",
+        "Return the trip's unallocated money (budget not yet assigned to any bucket).",
+        transaction_tools.unallocated_funds,
+    ),
     # bunq read-only tools
     ToolSpec("bunq_health", "Check bunq Sandbox connectivity.", bunq_tools.bunq_health),
     ToolSpec("bunq_list_accounts", "List bunq accounts.", bunq_tools.bunq_list_accounts),

@@ -74,15 +74,6 @@ def days_left(trip: Trip, today: date | None = None) -> int | None:
     return max(0, (trip.end_date - today).days)
 
 
-def daily_safe_spend(trip: Trip, total_remaining: Decimal, today: date | None = None) -> Decimal | None:
-    days = days_left(trip, today)
-    if days is None:
-        return None
-    if days == 0:
-        return total_remaining
-    return (total_remaining / Decimal(days)).quantize(Decimal("0.01"))
-
-
 def build_dashboard(session: Session, trip: Trip, *, today: date | None = None) -> TripDashboard:
     buckets = session.exec(
         select(Bucket).where(Bucket.trip_id == trip.id).order_by(Bucket.sort_order)
@@ -130,7 +121,6 @@ def build_dashboard(session: Session, trip: Trip, *, today: date | None = None) 
         total_remaining=total_remaining,
         unallocated=unallocated,
         days_left=days_left(trip, today),
-        daily_safe_spend=daily_safe_spend(trip, total_remaining, today),
         buckets=bucket_summaries,
         recent_transactions=[TransactionRead.model_validate(t) for t in transactions[:20]],
         planned_expenses=[PlannedExpenseRead.model_validate(p) for p in planned],

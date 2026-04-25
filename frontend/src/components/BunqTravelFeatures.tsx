@@ -78,7 +78,7 @@ export default function BunqTravelFeatures() {
             href={f.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="group flex flex-col items-center gap-3 rounded-2xl bg-bunq-soft border border-white/[0.08] p-5 text-center hover:border-white/20 hover:bg-white/[0.06] transition-all duration-200"
+            className="group flex flex-col items-center gap-3 rounded-2xl border border-white/[0.08] bg-[rgba(28,28,30,0.78)] p-5 text-center backdrop-blur-md hover:border-white/20 hover:bg-[rgba(40,40,44,0.82)] transition-all duration-200"
           >
             <div className="transition-transform duration-200 group-hover:scale-105">
               {f.icon}

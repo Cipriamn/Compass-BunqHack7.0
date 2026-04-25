@@ -10,7 +10,7 @@ export default function ChatFab({ onClick, hasUnread, label = "Ask the agent" }:
   return (
     <button
       onClick={onClick}
-      className="fixed bottom-6 right-6 z-30 bg-bunq-accent text-zinc-900 rounded-full shadow-lg shadow-bunq-accent/30 px-5 py-3 flex items-center gap-2 hover:brightness-90 transition focus:outline-none focus:ring-4 focus:ring-bunq-accent/20"
+      className="fixed bottom-6 right-6 z-30 bg-black text-white border border-white/15 rounded-full shadow-lg shadow-black/40 px-5 py-3 flex items-center gap-2 hover:bg-zinc-900 transition focus:outline-none focus:ring-4 focus:ring-white/20"
       aria-label={label}
     >
       <MessageCircle className="h-5 w-5" aria-hidden />

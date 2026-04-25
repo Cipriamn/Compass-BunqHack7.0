@@ -242,7 +242,7 @@ rule extractor does. That makes the LLM swap a strict drop-in.
   `trip_set_spending_style`, `trip_set_companions`, `trip_set_emergency_buffer`
 * `build_buckets`, `move_between_buckets`, `set_bucket_allocation`
 * `add_planned_expense`, `add_manual_transaction`, `split_transaction`
-* `afford_check`, `simulate_spend`, `daily_safe_spend`
+* `afford_check`, `simulate_spend`, `unallocated_funds`
 * `bunq_health`, `bunq_list_accounts`, `bunq_recent_payments`,
   `bunq_link_account`, `bunq_sync_trip_transactions`
 
