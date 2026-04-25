@@ -47,18 +47,22 @@ def test_build_and_transfer_buckets(db_session):
     assert len(buckets) == 7
     ids = {b.category: b.id for b in buckets}
 
+    # Seed allocations manually (buckets start empty now).
     food = next(b for b in buckets if b.category == BucketCategory.FOOD)
     shopping = next(b for b in buckets if b.category == BucketCategory.SHOPPING)
-    before_food = food.allocated
-    before_shopping = shopping.allocated
+    food.allocated = Decimal("100.00")
+    shopping.allocated = Decimal("50.00")
+    db_session.add(food)
+    db_session.add(shopping)
+    db_session.flush()
 
     budget_service.transfer_between_buckets(
         db_session, trip=trip, from_id=ids[BucketCategory.SHOPPING], to_id=ids[BucketCategory.FOOD], amount=Decimal("20.00")
     )
     db_session.refresh(food)
     db_session.refresh(shopping)
-    assert food.allocated == (before_food + Decimal("20.00"))
-    assert shopping.allocated == (before_shopping - Decimal("20.00"))
+    assert food.allocated == Decimal("120.00")
+    assert shopping.allocated == Decimal("30.00")
 
 
 def test_transfer_rejects_overdraw(db_session):

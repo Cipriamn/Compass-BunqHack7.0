@@ -70,19 +70,16 @@ def sync_from_bunq(
     trip = trip_service.get_trip(session, trip_id)
     if not trip:
         raise HTTPException(status_code=404, detail="trip not found")
-    if payload.simulate or trip.bunq_account_id is None:
-        created = transaction_service.simulate_transactions(
-            session, trip, count=payload.limit
+    if trip.bunq_account_id is None:
+        return []
+    try:
+        created = transaction_service.ingest_from_bunq(
+            session, trip, get_bunq_client(), limit=payload.limit
         )
-    else:
-        try:
-            created = transaction_service.ingest_from_bunq(
-                session, trip, get_bunq_client(), limit=payload.limit
-            )
-        except BunqIntegrationError as exc:
-            raise HTTPException(status_code=502, detail={"error_code": exc.code, "message": exc.message})
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except BunqIntegrationError as exc:
+        raise HTTPException(status_code=502, detail={"error_code": exc.code, "message": exc.message})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     session.commit()
     return [TransactionRead.model_validate(t) for t in created]
 

@@ -33,12 +33,25 @@ async def lifespan(app: FastAPI):  # noqa: ARG001
     # sandbox and when BUNQ_AUTO_PROVISION_SANDBOX=false.
     settings = ensure_bunq_sandbox_key(settings)
     mode = "mock" if not settings.has_bunq_credentials() else "real"
+    anthropic_key_status = (
+        f"set ({settings.anthropic_api_key_value()[:12]}…)"
+        if settings.has_anthropic_credentials()
+        else "NOT SET"
+    )
     logger.info(
-        "bunq Trip Planner booted | env=%s | bunq=%s | agent=%s",
+        "bunq Trip Planner booted | env=%s | bunq=%s | agent=%s | ANTHROPIC_API_KEY=%s",
         settings.bunq_environment.value,
         mode,
         settings.agent_provider.value,
+        anthropic_key_status,
     )
+    if settings.agent_provider.value != "anthropic":
+        logger.warning(
+            "AGENT_PROVIDER=%r — Claude is disabled. Set AGENT_PROVIDER=anthropic to enable.",
+            settings.agent_provider.value,
+        )
+    elif not settings.has_anthropic_credentials():
+        logger.warning("AGENT_PROVIDER=anthropic but ANTHROPIC_API_KEY is empty — Claude disabled.")
     yield
 
 

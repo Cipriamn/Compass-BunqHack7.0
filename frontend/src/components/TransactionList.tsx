@@ -1,5 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { syncTransactions } from "../api/trips";
 import type { Transaction } from "../types";
 
 interface Props {
@@ -18,35 +16,15 @@ const categoryEmoji: Record<string, string> = {
   other: "✨",
 };
 
-export default function TransactionList({ tripId, transactions, currency }: Props) {
-  const queryClient = useQueryClient();
-
-  const sync = async (simulate: boolean) => {
-    try {
-      await syncTransactions(tripId, { simulate });
-      queryClient.invalidateQueries({ queryKey: ["trip", tripId, "dashboard"] });
-    } catch {
-      // surfaced via the global error boundary in a real app
-    }
-  };
-
+export default function TransactionList({ transactions, currency }: Props) {
   return (
     <div className="card">
       <div className="flex items-center justify-between mb-3">
         <h3 className="font-semibold">Recent transactions</h3>
-        <div className="flex gap-2">
-          <button className="btn-ghost text-xs" onClick={() => sync(true)}>
-            simulate spend
-          </button>
-          <button className="btn-primary text-xs" onClick={() => sync(false)}>
-            sync bunq
-          </button>
-        </div>
       </div>
       {transactions.length === 0 ? (
         <div className="text-sm text-bunq/60">
-          No transactions yet. Click <b>simulate spend</b> to generate a demo timeline, or{" "}
-          <b>sync bunq</b> once you&rsquo;ve linked an account.
+          No transactions yet — they'll appear here as you spend.
         </div>
       ) : (
         <ul className="divide-y divide-bunq-soft">
@@ -63,7 +41,6 @@ export default function TransactionList({ tripId, transactions, currency }: Prop
                   <div className="text-xs text-bunq/60 flex flex-wrap gap-2">
                     <span>{new Date(t.occurred_at).toLocaleDateString()}</span>
                     <span className="chip">{t.category}</span>
-                    {t.source !== "manual" && <span className="chip">{t.source}</span>}
                     {t.split_with && <span className="chip">split · {t.split_with}</span>}
                     {t.counterparty_iban_masked && (
                       <span className="text-xs text-bunq/50">{t.counterparty_iban_masked}</span>

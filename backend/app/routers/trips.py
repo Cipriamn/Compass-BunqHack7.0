@@ -22,6 +22,8 @@ from ..schemas import (
     TripRead,
     TripUpdate,
 )
+from ..integrations import get_bunq_client
+from ..integrations.bunq_client import BunqIntegrationError
 from ..services import budget_service, trip_service
 
 router = APIRouter(prefix="/api/trips", tags=["trips"])
@@ -37,6 +39,16 @@ def create_trip(payload: TripCreate, session: Session = Depends(get_session)) ->
     trip = trip_service.create_trip(session, **payload.model_dump())
     session.commit()
     session.refresh(trip)
+    # Auto-link the first available bunq account so the dashboard shows real data.
+    try:
+        client = get_bunq_client()
+        accounts = client.list_accounts()
+        if accounts:
+            trip_service.update_trip(session, trip, {"bunq_account_id": accounts[0].id})
+            session.commit()
+            session.refresh(trip)
+    except (BunqIntegrationError, Exception):
+        pass  # mock client or no credentials — fine, trip still works
     return TripRead.model_validate(trip)
 
 
@@ -141,6 +153,22 @@ def update_bucket(
     session.commit()
     session.refresh(bucket)
     return BucketRead.model_validate(bucket)
+
+
+@router.delete("/{trip_id}/buckets/{bucket_id}", status_code=204)
+def delete_bucket(
+    trip_id: int, bucket_id: int, session: Session = Depends(get_session)
+) -> None:
+    trip = trip_service.get_trip(session, trip_id)
+    if not trip:
+        raise HTTPException(status_code=404, detail="trip not found")
+    bucket = session.exec(
+        select(Bucket).where(Bucket.id == bucket_id, Bucket.trip_id == trip.id)
+    ).first()
+    if not bucket:
+        raise HTTPException(status_code=404, detail="bucket not found")
+    session.delete(bucket)
+    session.commit()
 
 
 @router.post("/{trip_id}/buckets/transfer", response_model=List[BucketRead])
