@@ -41,9 +41,9 @@ def _generate_suggestions(trip: Trip, dashboard: TripDashboard) -> list[str]:
     # Phase 1 — no trip basics yet
     if not has_destination and not has_budget:
         return [
-            "Where are you travelling to, and when?",
-            "What's your total budget for this trip?",
-            "Tell me who's coming along.",
+            "I'd like to set my destination and travel dates.",
+            "Let me set my total trip budget.",
+            "I want to share who's travelling with me.",
         ]
 
     # Phase 2 — basics set but no budget structure yet
