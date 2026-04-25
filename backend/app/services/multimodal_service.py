@@ -1,9 +1,9 @@
 """Multimodal upload ingest.
 
 Text extraction strategy:
-    * PDF → try PyMuPDF (``fitz``) if available, else fall back to
-      bytes-to-ascii heuristics (good enough to catch EUR amounts in many
-      invoices/itineraries).
+    * PDF → extract embedded text with PyMuPDF (``fitz``); if parsing
+      fails we fall back to bytes-to-ascii heuristics (good enough to
+      catch EUR amounts in many invoices/itineraries).
     * Image → if Pillow is installed, peek at EXIF description/keywords;
       otherwise rely on the filename.
     * Text/CSV/JSON → read as UTF-8.
@@ -76,9 +76,6 @@ def _read_text(path: Path) -> str:
 def _read_pdf(path: Path) -> str:
     try:
         import fitz  # type: ignore
-    except ImportError:
-        return _read_bytes_heuristic(path)
-    try:
         with fitz.open(str(path)) as doc:
             return "\n".join(page.get_text() for page in doc)[:20_000]
     except Exception:

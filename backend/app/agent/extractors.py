@@ -139,19 +139,19 @@ def extract_from_text(text: str, *, today: date | None = None) -> ExtractedFacts
 _DEST_PATTERNS = [
     re.compile(
         r"\b(?:to|in|visit(?:ing)?|going to|headed to|heading to|flying to|trip to|travel(?:ling)? to)"
-        r"\s+([A-Z][A-Za-zÀ-ſ]+(?:\s+[A-Z][A-Za-zÀ-ſ]+){0,3})"
+        r"\s+([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})"
     ),
     re.compile(
-        r"\bdestination[:\s-]+([A-Z][A-Za-zÀ-ſ]+(?:\s+[A-Z][A-Za-zÀ-ſ]+){0,3})",
+        r"\bdestination[:\s-]+([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})",
         re.IGNORECASE,
     ),
     # Itinerary arrow: "Amsterdam -> Barcelona", "AMS → BCN", etc.
-    re.compile(r"(?:->|→|—>)\s*([A-Z][A-Za-zÀ-ſ]+(?:\s+[A-Z][A-Za-zÀ-ſ]+){0,3})"),
+    re.compile(r"(?:->|→|—>)\s*([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})"),
     # Travel nouns immediately followed by a place: "flight Barcelona",
     # "hotel Barcelona", "boarding pass Barcelona".
     re.compile(
         r"\b(?:flight|hotel|booking|boarding|itinerary|airbnb|airport|stay(?:ing)?)"
-        r"\s+(?:to\s+|in\s+|at\s+)?([A-Z][A-Za-zÀ-ſ]+(?:\s+[A-Z][A-Za-zÀ-ſ]+){0,3})",
+        r"\s+(?:to\s+|in\s+|at\s+)?([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})",
         re.IGNORECASE,
     ),
 ]

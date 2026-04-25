@@ -7,6 +7,7 @@ python-multipart>=0.0.9
 bunq_sdk==1.28.0
 httpx>=0.27
 pytest>=8.0
+pymupdf>=1.24,<2
 # Optional LLM provider. The app still runs end-to-end without it — the
 # rule-based agent is the default and covers the demo flow.
 anthropic>=0.45,<1.0

@@ -111,3 +111,39 @@ def test_upload_hint_extracts_destination_and_dates(client, tmp_path):
     statuses = {i["id"]: i["status"] for i in payload["checklist"]["items"]}
     assert statuses["destination"] == "answered"
     assert statuses["dates"] == "answered"
+
+
+def test_pdf_upload_extracts_text_facts(client, tmp_path):
+    import fitz
+
+    trip_id = _new_trip(client)
+    fpath = tmp_path / "barcelona-itinerary.pdf"
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text(
+        (72, 72),
+        (
+            "Trip to Barcelona\n"
+            "Dates: May 10 to May 15, 2026\n"
+            "Total budget: 1400 EUR\n"
+            "Traveling with my partner.\n"
+            "Balanced style.\n"
+        ),
+    )
+    doc.save(fpath)
+    doc.close()
+
+    with fpath.open("rb") as fh:
+        resp = client.post(
+            f"/api/trips/{trip_id}/agent/chat",
+            data={"message": ""},
+            files={"files": ("barcelona-itinerary.pdf", fh, "application/pdf")},
+        )
+
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["trip"]["destination"] == "Barcelona"
+    assert payload["trip"]["start_date"] == "2026-05-10"
+    assert payload["trip"]["end_date"] == "2026-05-15"
+    assert float(payload["trip"]["total_budget"]) == 1400
