@@ -1,6 +1,9 @@
-import { PropsWithChildren, useEffect, useState } from "react";
+import { PropsWithChildren, useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../api/client";
+import { listTrips } from "../api/trips";
 import { useTripStore } from "../store/useTripStore";
+import type { Trip } from "../types";
 
 interface Health {
   ok: boolean;
@@ -44,8 +47,14 @@ const IconPlus = () => (
 
 export default function Layout({ children }: PropsWithChildren) {
   const [health, setHealth] = useState<Health | null>(null);
+  const [hash, setHash] = useState(window.location.hash);
   const currentTripId = useTripStore((s) => s.currentTripId);
   const requestNewTrip = useTripStore((s) => s.requestNewTrip);
+
+  const tripsQuery = useQuery<Trip[]>({
+    queryKey: ["trips"],
+    queryFn: listTrips,
+  });
 
   useEffect(() => {
     apiGet<Health>("/api/health")
@@ -53,23 +62,56 @@ export default function Layout({ children }: PropsWithChildren) {
       .catch(() => setHealth(null));
   }, []);
 
+  useEffect(() => {
+    const syncHash = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, []);
+
   const goHome = () => {
-    window.location.hash = "";
+    window.location.hash = "#/dashboard";
   };
 
-  const hash = window.location.hash;
-  const isHome = !currentTripId;
+  const goToMyTrips = () => {
+    window.location.hash = "#/trips";
+  };
+
+  const goToSettings = () => {
+    window.location.hash = "#/settings";
+  };
+
+  const goToFinances = () => {
+    if (currentTripId) {
+      window.location.hash = `#/trip/${currentTripId}?section=finances`;
+      return;
+    }
+    const trips = tripsQuery.data ?? [];
+    const target = trips.find((trip) => trip.status === "active") ?? trips[0];
+    if (target) {
+      window.location.hash = `#/trip/${target.id}?section=finances`;
+      return;
+    }
+    window.location.hash = "#/trips";
+  };
+
+  const activeTab = useMemo(() => {
+    if (hash.startsWith("#/trip/") && hash.includes("section=finances")) return "Finances";
+    if (hash.startsWith("#/trip/")) return "Finances";
+    if (hash.startsWith("#/settings")) return "Settings";
+    if (hash.startsWith("#/trips")) return "My Trips";
+    return "Dashboard";
+  }, [hash]);
 
   const navItems = [
-    { label: "Dashboard", icon: <IconDashboard />, onClick: goHome, active: isHome },
-    { label: "My Trips", icon: <IconTrips />, onClick: goHome, active: false },
+    { label: "Dashboard", icon: <IconDashboard />, onClick: goHome, active: activeTab === "Dashboard" },
+    { label: "My Trips", icon: <IconTrips />, onClick: goToMyTrips, active: activeTab === "My Trips" },
     {
       label: "Finances",
       icon: <IconFinances />,
-      onClick: currentTripId ? () => {} : goHome,
-      active: !!currentTripId,
+      onClick: goToFinances,
+      active: activeTab === "Finances",
     },
-    { label: "Settings", icon: <IconSettings />, onClick: () => {}, active: false },
+    { label: "Settings", icon: <IconSettings />, onClick: goToSettings, active: activeTab === "Settings" },
   ];
 
   return (

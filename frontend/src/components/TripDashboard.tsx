@@ -60,6 +60,20 @@ export default function TripDashboard({ tripId }: Props) {
       .catch(() => {});
   }, [tripId, queryClient]);
 
+  useEffect(() => {
+    const scrollToSection = () => {
+      if (window.location.hash.includes("section=finances")) {
+        document.getElementById("finances-section")?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }
+    };
+    scrollToSection();
+    window.addEventListener("hashchange", scrollToSection);
+    return () => window.removeEventListener("hashchange", scrollToSection);
+  }, []);
+
   if (isLoading) {
     return (
       <div className="p-6 text-white/40 text-sm">Loading dashboard…</div>
@@ -231,17 +245,19 @@ export default function TripDashboard({ tripId }: Props) {
         </div>
       </div>
 
-      {/* Budget editor */}
-      {hasBuckets && (
-        <BucketEditor tripId={tripId} buckets={activeBuckets} currency={trip.currency} />
-      )}
+      <div id="finances-section" className="space-y-6">
+        {/* Budget editor */}
+        {hasBuckets && (
+          <BucketEditor tripId={tripId} buckets={activeBuckets} currency={trip.currency} />
+        )}
 
-      {/* Planned expenses */}
-      <PlannedExpenses
-        tripId={tripId}
-        expenses={dashboard.planned_expenses}
-        currency={trip.currency}
-      />
+        {/* Planned expenses */}
+        <PlannedExpenses
+          tripId={tripId}
+          expenses={dashboard.planned_expenses}
+          currency={trip.currency}
+        />
+      </div>
     </div>
   );
 }

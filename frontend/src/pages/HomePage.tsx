@@ -31,6 +31,7 @@ export default function HomePage() {
   const tripsQuery = useQuery({ queryKey: ["trips"], queryFn: listTrips });
   const [showCreate, setShowCreate] = useState(false);
   const [prefill, setPrefill] = useState<{ name: string; destination: string } | null>(null);
+  const [homeHash, setHomeHash] = useState(window.location.hash);
   const markJustCreated = useTripStore((s) => s.markJustCreated);
   const newTripRequested = useTripStore((s) => s.newTripRequested);
   const clearNewTripRequest = useTripStore((s) => s.clearNewTripRequest);
@@ -43,6 +44,22 @@ export default function HomePage() {
       clearNewTripRequest();
     }
   }, [newTripRequested, clearNewTripRequest]);
+
+  useEffect(() => {
+    const syncHash = () => setHomeHash(window.location.hash);
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, []);
+
+  useEffect(() => {
+    const targetId = homeHash.startsWith("#/settings")
+      ? "settings-section"
+      : homeHash.startsWith("#/trips")
+        ? "my-trips-section"
+        : "dashboard-section";
+    const node = document.getElementById(targetId);
+    node?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [homeHash]);
 
   const deleteMutation = useMutation({
     mutationFn: (tripId: number) => deleteTrip(tripId),
@@ -92,7 +109,7 @@ export default function HomePage() {
       </Modal>
 
       {/* Page header */}
-      <div>
+      <div id="dashboard-section">
         <h1 className="text-3xl font-bold text-white">Hub</h1>
         <p className="text-white/50 text-sm mt-1">Your command center.</p>
       </div>
@@ -113,15 +130,29 @@ export default function HomePage() {
           <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase mb-3">
             Active Journey
           </div>
-          <button
-            className="w-full text-left rounded-xl overflow-hidden border border-white/[0.08] group"
-            onClick={() => openTrip(activeTrip)}
-          >
+          <div className="w-full text-left rounded-xl overflow-hidden border border-white/[0.08] group">
             <div
               className={`relative bg-gradient-to-br ${tripGradient(activeTrip.destination)} p-5 min-h-[160px] flex flex-col justify-between`}
             >
+              <div className="absolute top-3 left-3 right-3 flex items-start justify-between gap-3">
+                <button
+                  className="rounded-lg bg-black/35 px-3 py-1.5 text-xs font-medium text-white/90 hover:bg-black/45 transition"
+                  onClick={() => openTrip(activeTrip)}
+                >
+                  Open trip
+                </button>
+                <button
+                  className="rounded-lg bg-black/35 px-3 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/30 transition"
+                  onClick={() => {
+                    if (confirm(`Delete "${activeTrip.name}"?`)) deleteMutation.mutate(activeTrip.id);
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+
               {/* Stats row */}
-              <div className="flex gap-3 justify-end">
+              <div className="flex gap-3 justify-end pt-10">
                 {activeTrip.start_date && activeTrip.end_date && (
                   <StatPill label="Days remaining" value={daysLeft(activeTrip)} />
                 )}
@@ -153,13 +184,13 @@ export default function HomePage() {
                 </div>
               </div>
             </div>
-          </button>
+          </div>
         </section>
       )}
 
       {/* Past adventures */}
       {pastTrips.length > 0 && (
-        <section>
+        <section id="my-trips-section">
           <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase mb-3">
             Past Adventures
           </div>
@@ -184,6 +215,15 @@ export default function HomePage() {
           No trips yet — click <b>New Trip</b> to start planning.
         </div>
       )}
+
+      <section id="settings-section" className="card">
+        <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase mb-3">
+          Settings
+        </div>
+        <div className="text-sm text-white/70">
+          Settings are not fully built yet. For now, bunq mode and agent provider are shown in the sidebar under the Compass logo.
+        </div>
+      </section>
     </div>
   );
 }
@@ -207,14 +247,19 @@ function PastTripCard({
   onDelete: () => void;
 }) {
   return (
-    <button
-      className="text-left rounded-xl overflow-hidden border border-white/[0.08] group relative"
-      onClick={onOpen}
-    >
+    <div className="text-left rounded-xl overflow-hidden border border-white/[0.08] group relative">
       <div
         className={`bg-gradient-to-br ${tripGradient(trip.destination)} p-4 h-28 flex flex-col justify-between`}
       >
-        <div className="font-semibold text-white text-sm leading-tight">{trip.name}</div>
+        <div className="flex items-start justify-between gap-2">
+          <div className="font-semibold text-white text-sm leading-tight">{trip.name}</div>
+          <button
+            className="rounded-md bg-black/60 px-2 py-1 text-[10px] text-red-300 hover:bg-red-500/30 transition"
+            onClick={onDelete}
+          >
+            Delete
+          </button>
+        </div>
         <div>
           {trip.start_date && (
             <div className="text-[11px] text-white/50">
@@ -233,15 +278,12 @@ function PastTripCard({
         </div>
       </div>
       <button
-        className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/60 rounded px-1.5 py-0.5 text-[10px] text-red-400"
-        onClick={(e) => {
-          e.stopPropagation();
-          onDelete();
-        }}
+        className="w-full border-t border-white/[0.08] bg-black/20 px-3 py-2 text-left text-xs font-medium text-white/70 hover:bg-white/[0.04] hover:text-white transition"
+        onClick={onOpen}
       >
-        ✕
+        Open trip
       </button>
-    </button>
+    </div>
   );
 }
 
