@@ -40,7 +40,7 @@ NEXT_QUESTION_COPY = {
 
 BUDGET_PROPOSAL_COPY = (
     "Here's a starting allocation based on what you told me. "
-    "You can approve it as-is or ask me to move money between buckets."
+    "Approve it as-is or tell me to move money between buckets."
 )
 
 GREETING = (

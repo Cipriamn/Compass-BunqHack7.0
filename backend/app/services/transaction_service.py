@@ -26,6 +26,81 @@ def _bucket_index(session: Session, trip_id: int) -> dict[BucketCategory, Bucket
     return {b.category: b for b in rows}
 
 
+# Words that should never count as a bucket-name "hit" — they're either
+# semantically empty or appear in too many descriptions to be useful for
+# disambiguation.
+_NAME_MATCH_STOPWORDS = {
+    "the", "and", "for", "with", "from", "to", "of", "in", "on", "at",
+    "trip", "buffer", "fund", "budget", "expenses", "expense", "general",
+}
+
+
+def _resolve_bucket_for_transaction(
+    session: Session,
+    trip_id: int,
+    *,
+    category: BucketCategory,
+    description: str | None,
+    merchant: str | None,
+) -> Bucket | None:
+    """Pick the best bucket to credit for a manual transaction.
+
+    Under dynamic bucket creation the user can have multiple buckets with
+    the same ``BucketCategory`` (e.g. two buckets both at ``OTHER`` named
+    "Flights to Tokyo" and "Airbnb Shibuya"), or a bucket whose category
+    doesn't match the transaction's category at all (e.g. a "Tour
+    bookings" bucket at ``OTHER`` for a transaction tagged
+    ``activities``). Pure category lookup leaves these transactions
+    homeless. We try, in order:
+
+    1. **Name-keyword match** — any meaningful word from a bucket's name
+       appears in the description/merchant text. Prefer matches whose
+       category also agrees with the transaction.
+    2. **Same category** — first bucket whose category matches.
+    3. **Fallback** — a bucket explicitly at ``OTHER`` (the catch-all).
+
+    Returns ``None`` only if the trip has zero buckets.
+    """
+    rows = session.exec(select(Bucket).where(Bucket.trip_id == trip_id)).all()
+    if not rows:
+        return None
+
+    text = " ".join(filter(None, [description, merchant])).lower()
+
+    # 1. Name-keyword match
+    if text:
+        scored: list[tuple[int, Bucket]] = []
+        for b in rows:
+            words = [
+                w.lower().rstrip("s,.")
+                for w in b.name.split()
+                if len(w) > 2 and w.lower() not in _NAME_MATCH_STOPWORDS
+            ]
+            score = sum(1 for w in words if w and w in text)
+            if score > 0:
+                scored.append((score, b))
+        if scored:
+            # Prefer matches whose category agrees, then by score, then by
+            # bucket sort order for stability.
+            scored.sort(
+                key=lambda sb: (
+                    -sb[0],
+                    0 if sb[1].category == category else 1,
+                    sb[1].sort_order,
+                )
+            )
+            return scored[0][1]
+
+    # 2. Plain category match
+    same_cat = [b for b in rows if b.category == category]
+    if same_cat:
+        return same_cat[0]
+
+    # 3. Fall back to the catch-all "other" bucket if one exists
+    other = next((b for b in rows if b.category == BucketCategory.OTHER), None)
+    return other
+
+
 def spent_per_bucket(
     session: Session, trip: Trip
 ) -> dict[int, Decimal]:
@@ -284,11 +359,26 @@ def add_manual_transaction(
     merchant: str | None,
     occurred_at: datetime | None = None,
     category: BucketCategory | None = None,
+    bucket_id: int | None = None,
 ) -> Transaction:
     if category is None:
         category = categorization_service.categorize(description, merchant)
-    buckets = _bucket_index(session, trip.id)  # type: ignore[arg-type]
-    bucket = buckets.get(category)
+    # Caller can pin the bucket explicitly (e.g. when the LLM passed a
+    # bucket_name that resolved to an id); otherwise pick the best match.
+    if bucket_id is not None:
+        bucket = session.exec(
+            select(Bucket).where(
+                Bucket.id == bucket_id, Bucket.trip_id == trip.id
+            )
+        ).first()
+    else:
+        bucket = _resolve_bucket_for_transaction(
+            session,
+            trip.id,  # type: ignore[arg-type]
+            category=category,
+            description=description,
+            merchant=merchant,
+        )
     tx = Transaction(
         trip_id=trip.id,  # type: ignore[arg-type]
         bucket_id=bucket.id if bucket else None,
