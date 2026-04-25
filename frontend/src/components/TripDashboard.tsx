@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { MapPin } from "lucide-react";
+import { useEffect, useState } from "react";
+import { MapPin, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDashboard, syncTransactions } from "../api/trips";
 import { ApiError } from "../api/client";
@@ -18,6 +18,8 @@ interface Props {
 export default function TripDashboard({ tripId }: Props) {
   const queryClient = useQueryClient();
   const openChat = useTripStore((s) => s.openChat);
+  const setPendingChatMessage = useTripStore((s) => s.setPendingChatMessage);
+  const [alertsDismissed, setAlertsDismissed] = useState(false);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["trip", tripId, "dashboard"],
     queryFn: () => getDashboard(tripId),
@@ -98,19 +100,31 @@ export default function TripDashboard({ tripId }: Props) {
         </div>
       </div>
 
-      {/* Alerts */}
-      {dashboard.alerts.length > 0 && (
-        <div className="card bg-bunq-purple/10 border-bunq-purple/30 space-y-1">
+      {/* Alerts — dismissible amber banner with a one-click rebalance ask */}
+      {dashboard.alerts.length > 0 && !alertsDismissed && (
+        <div className="card bg-bunq-amber/10 border-bunq-amber/30 space-y-1">
           <div className="flex items-center justify-between">
-            <div className="font-semibold text-bunq-purple text-sm">Heads up</div>
-            <button
-              type="button"
-              onClick={openChat}
-              className="inline-flex items-center gap-1 rounded-lg border border-bunq-purple/40 bg-bunq-purple/15 px-2.5 py-1 text-xs font-semibold text-bunq-purple transition hover:border-bunq-purple/60 hover:bg-bunq-purple/25 active:scale-[0.98]"
-            >
-              Suggest rebalancing
-              <span aria-hidden>→</span>
-            </button>
+            <div className="font-semibold text-bunq-amber text-sm">Heads up</div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingChatMessage("suggest rebalance");
+                  openChat();
+                }}
+                className="text-xs text-bunq-amber/80 hover:text-bunq-amber underline underline-offset-2 transition-colors"
+              >
+                Suggest rebalancing →
+              </button>
+              <button
+                type="button"
+                onClick={() => setAlertsDismissed(true)}
+                className="text-white/30 hover:text-white/70 transition-colors"
+                aria-label="Dismiss"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
           <ul className="list-disc list-inside text-sm text-white/70">
             {dashboard.alerts.map((a) => (

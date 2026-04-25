@@ -32,6 +32,10 @@ interface TripStoreState {
   travelBannerDismissed: boolean;
   dismissTravelBanner: () => void;
 
+  /** Message to auto-send when chat opens (cleared after use). */
+  pendingChatMessage: string | null;
+  setPendingChatMessage: (msg: string | null) => void;
+
   /** Set by the sidebar "+ New Trip" button; cleared by Layout after it opens the modal. */
   newTripRequested: boolean;
   newTripPrefill: { name: string; destination: string } | null;
@@ -54,6 +58,9 @@ export const useTripStore = create<TripStoreState>((set) => ({
 
   travelBannerDismissed: false,
   dismissTravelBanner: () => set({ travelBannerDismissed: true }),
+
+  pendingChatMessage: null,
+  setPendingChatMessage: (msg) => set({ pendingChatMessage: msg }),
 
   newTripRequested: false,
   newTripPrefill: null,

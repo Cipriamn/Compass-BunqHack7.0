@@ -135,7 +135,15 @@ def simulate_one_incoming(session: Session, trip: Trip) -> Transaction:
 
     buckets = session.exec(select(Bucket).where(Bucket.trip_id == trip.id)).all()
     if not buckets:
-        raise ValueError("trip has no buckets — build buckets first")
+        from . import budget_service
+        buckets = budget_service.build_buckets_for_trip(
+            session,
+            trip,
+            buckets=[
+                (budget_service.CATEGORY_LABELS[cat], Decimal("0.00"), cat)
+                for cat in budget_service.CATEGORY_LABELS
+            ],
+        )
 
     bucket_map: dict[BucketCategory, Bucket] = {}
     for b in buckets:
