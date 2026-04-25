@@ -68,11 +68,6 @@ const VERTEX_SHADER = /* glsl */ `
   }
 `;
 
-const prefersReducedMotion = (): boolean =>
-  typeof window !== "undefined" &&
-  typeof window.matchMedia === "function" &&
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
 /**
  * 21st.dev animated aurora background — verbatim port of the reference
  * implementation, wrapped in a fixed full-viewport container so the rest
@@ -84,21 +79,11 @@ export default function AppBackground() {
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    if (prefersReducedMotion()) {
-      container.dataset.reducedMotion = "true";
-      return;
-    }
 
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
-    } catch {
-      container.dataset.reducedMotion = "true";
-      return;
-    }
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
     container.appendChild(renderer.domElement);
 

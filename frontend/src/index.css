@@ -29,17 +29,6 @@
     @apply bg-bunq-warm text-bunq antialiased;
     font-feature-settings: "cv11", "ss01", "ss03";
   }
-  /* Static gradient fallback — only painted when the WebGL canvas isn't
-     mounted (reduced-motion users or context-creation failure). The canvas
-     is opaque (alpha:false) so this MUST stay off the default selector,
-     otherwise it would bleed under the shader and tint the output. */
-  .app-background[data-reduced-motion="true"] {
-    background:
-      radial-gradient(ellipse at 20% 20%, rgba(157, 80, 187, 0.35), transparent 55%),
-      radial-gradient(ellipse at 80% 30%, rgba(67, 143, 255, 0.28), transparent 60%),
-      radial-gradient(ellipse at 50% 90%, rgba(64, 191, 74, 0.2), transparent 60%),
-      #000;
-  }
 }
 
 @layer components {
