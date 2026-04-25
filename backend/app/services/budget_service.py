@@ -127,20 +127,21 @@ def build_buckets_for_trip(
         return []
 
     # Merge multiple entries that share the same category into one bucket.
-    # The first name wins; allocations are summed.
-    merged: dict[BucketCategory, tuple[str, Decimal]] = {}
+    # Single entry: keep the custom name. Merged entry: use canonical label.
+    merged: dict[BucketCategory, tuple[str, Decimal, int]] = {}  # cat → (name, alloc, count)
     order: list[BucketCategory] = []
     for name, allocated, category in buckets:
         if category not in merged:
-            merged[category] = (name, _round(allocated))
+            merged[category] = (name, _round(allocated), 1)
             order.append(category)
         else:
-            prev_name, prev_alloc = merged[category]
-            merged[category] = (prev_name, _round(prev_alloc + allocated))
+            prev_name, prev_alloc, count = merged[category]
+            merged[category] = (prev_name, _round(prev_alloc + allocated), count + 1)
 
     created: list[Bucket] = []
     for idx, category in enumerate(order):
-        name, allocated = merged[category]
+        raw_name, allocated, count = merged[category]
+        name = CATEGORY_LABELS.get(category, category.value.title()) if count > 1 else raw_name
         bucket = Bucket(
             trip_id=trip.id,  # type: ignore[arg-type]
             name=name,
