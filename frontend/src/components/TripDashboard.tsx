@@ -83,9 +83,9 @@ export default function TripDashboard({ tripId }: Props) {
   return (
     <div className="p-6 space-y-6">
       {/* Trip header */}
-      <div className="flex items-start justify-between">
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <div className="text-2xl font-bold text-white">{trip.name}</div>
+          <div className="text-2xl font-bold text-white leading-tight">{trip.name}</div>
           <div className="text-sm text-white/40 mt-0.5">Budget Overview</div>
         </div>
         <div className="flex flex-wrap gap-1.5 justify-end">
