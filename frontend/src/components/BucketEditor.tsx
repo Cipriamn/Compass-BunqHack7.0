@@ -97,9 +97,9 @@ export default function BucketEditor({ tripId, buckets, currency, totalBudget, t
   }, [buckets]);
 
   const totalAllocated = Object.values(allocations).reduce((a, b) => a + b, 0);
-  const realRemaining = budget - totalSpent;
+  const realRemaining = totalAllocated - totalSpent;
   const overBudget = budget > 0 && totalAllocated > budget;
-  const unallocated = realRemaining - (totalAllocated - totalSpent);
+  const unallocated = budget - totalAllocated;
   const currencySymbol = currency === "EUR" ? "€" : currency;
 
   const handleChange = (id: number, raw: number) => {

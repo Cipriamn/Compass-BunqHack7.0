@@ -112,13 +112,13 @@ def build_dashboard(session: Session, trip: Trip, *, today: date | None = None) 
         )
 
     total_spent = sum((s.spent for s in bucket_summaries), Decimal("0.00"))
+    sum_allocated = sum((s.bucket.allocated for s in bucket_summaries), Decimal("0.00"))
     if trip.total_budget is not None:
-        total_remaining = (trip.total_budget - total_spent).quantize(Decimal("0.01"))
-        sum_allocated = sum((s.bucket.allocated for s in bucket_summaries), Decimal("0.00"))
-        # Budget not yet assigned to any bucket — makes total_remaining > sum(bucket.remaining).
+        # Remaining = sum of what's left in each bucket (matches what the user can actually spend).
+        total_remaining = sum((s.remaining for s in bucket_summaries), Decimal("0.00")).quantize(Decimal("0.01"))
         unallocated = (trip.total_budget - sum_allocated).quantize(Decimal("0.01"))
     else:
-        total_remaining = -total_spent
+        total_remaining = sum((s.remaining for s in bucket_summaries), Decimal("0.00")).quantize(Decimal("0.01"))
         unallocated = Decimal("0.00")
 
     alerts = build_alerts(trip, bucket_summaries, total_remaining)
