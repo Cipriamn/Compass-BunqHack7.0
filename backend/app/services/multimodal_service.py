@@ -4,8 +4,8 @@ Text extraction strategy:
     * PDF → extract embedded text with PyMuPDF (``fitz``); if parsing
       fails we fall back to bytes-to-ascii heuristics (good enough to
       catch EUR amounts in many invoices/itineraries).
-    * Image → if Pillow is installed, peek at EXIF description/keywords;
-      otherwise rely on the filename.
+    * Image → load via Pillow and extract basic metadata (dimensions,
+      format, textual metadata / EXIF) before any OCR step.
     * Text/CSV/JSON → read as UTF-8.
     * Everything else → return filename-based hints only.
 
@@ -57,7 +57,7 @@ def extract(path: Path, *, mime: str | None, original_filename: str) -> Extracte
         elif mime_lower in PDF_MIMES or suffix == ".pdf":
             text_chunks.append(_read_pdf(path))
         elif mime_lower in IMAGE_MIMES or suffix in {".png", ".jpg", ".jpeg", ".webp"}:
-            text_chunks.append(_read_image_meta(path))
+            text_chunks.append(_read_image(path))
         else:
             logger.debug("Unknown mime %s for %s — filename-only.", mime, original_filename)
     except Exception as exc:  # pragma: no cover — extraction is best-effort
@@ -91,16 +91,36 @@ def _read_bytes_heuristic(path: Path) -> str:
     return re.sub(rb"[^\x20-\x7E\n]+", b" ", raw).decode("ascii", errors="ignore")
 
 
-def _read_image_meta(path: Path) -> str:
-    try:
-        from PIL import Image  # type: ignore
-    except ImportError:
-        return ""
+def _read_image(path: Path) -> str:
+    from PIL import Image  # type: ignore
+
     try:
         with Image.open(str(path)) as img:
+            chunks: list[str] = [
+                f"image format {img.format or 'unknown'}",
+                f"image size {img.width}x{img.height}",
+                f"image mode {img.mode}",
+            ]
+
             info = img.info or {}
-            metadata = " ".join(str(v) for v in info.values() if isinstance(v, (str, bytes)))
-            return metadata
+            for key, value in info.items():
+                if isinstance(value, bytes):
+                    try:
+                        decoded = value.decode("utf-8", errors="ignore").strip()
+                    except Exception:
+                        decoded = ""
+                    if decoded:
+                        chunks.append(f"{key}: {decoded}")
+                elif isinstance(value, str) and value.strip():
+                    chunks.append(f"{key}: {value.strip()}")
+
+            exif = getattr(img, "getexif", lambda: None)()
+            if exif:
+                for _, value in exif.items():
+                    if isinstance(value, str) and value.strip():
+                        chunks.append(value.strip())
+
+            return "\n".join(chunks)
     except Exception:
         return ""
 
