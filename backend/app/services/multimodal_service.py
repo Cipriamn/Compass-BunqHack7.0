@@ -87,20 +87,128 @@ def _read_text(path: Path) -> str:
 
 
 def _read_pdf(path: Path) -> str:
+    """Extract everything we can from a PDF, regardless of how it was made.
+
+    Combines the following layers, all best-effort, then concatenates
+    whatever produced output:
+
+    1. Embedded text (the normal case — text-based PDFs).
+    2. Form widget values (fillable PDFs).
+    3. Annotation content (sticky notes, comments).
+    4. Hyperlink / URI targets in page links.
+    5. OCR of each page rendered to an image (covers scanned PDFs,
+       image-only PDFs, and any text-as-image content embedded inside
+       otherwise text-based pages — e.g. flight tickets where the QR/
+       layout block isn't extracted as text).
+
+    Encrypted PDFs are tried with an empty password (covers the common
+    "owner-password only" / placeholder-encrypted variant). Anything
+    that fails completely falls back to the printable-bytes heuristic
+    so we never return an empty string for a non-empty PDF.
+    """
+    chunks: list[str] = []
     try:
         import fitz  # type: ignore
-        with fitz.open(str(path)) as doc:
-            pages = list(doc)
-            text = "\n".join(page.get_text() for page in pages)
-            # If embedded text is sparse, the PDF is likely scanned — run OCR
-            # on each page rendered as an image.
-            if len(text.strip()) < 100 * len(pages):
-                ocr_chunks = _ocr_pdf_pages(doc)
-                if ocr_chunks:
-                    return ocr_chunks[:20_000]
-            return text[:20_000]
-    except Exception:
+    except ImportError:
+        logger.info("PyMuPDF not available — using byte heuristic for %s", path.name)
         return _read_bytes_heuristic(path)
+
+    try:
+        doc = fitz.open(str(path))
+    except Exception as exc:
+        logger.warning("fitz could not open %s: %s", path.name, exc)
+        return _read_bytes_heuristic(path)
+
+    try:
+        # Encrypted PDFs: try the empty owner-password first.
+        if getattr(doc, "is_encrypted", False):
+            try:
+                doc.authenticate("")
+            except Exception:
+                pass
+
+        embedded_pages: list[str] = []
+        for page in doc:
+            try:
+                embedded_pages.append(page.get_text("text") or "")
+            except Exception:
+                embedded_pages.append("")
+        embedded_text = "\n".join(p for p in embedded_pages if p.strip())
+        if embedded_text.strip():
+            chunks.append(embedded_text)
+
+        # Form fields (e.g. "Name: …", "Date of birth: …" in a filled-in form).
+        try:
+            widget_lines: list[str] = []
+            for page in doc:
+                widgets = page.widgets() or []
+                for w in widgets:
+                    val = (getattr(w, "field_value", None) or "").strip()
+                    if val:
+                        label = (
+                            getattr(w, "field_label", None)
+                            or getattr(w, "field_name", None)
+                            or "field"
+                        )
+                        widget_lines.append(f"{label}: {val}")
+            if widget_lines:
+                chunks.append("Form fields:\n" + "\n".join(widget_lines))
+        except Exception:
+            pass
+
+        # Annotations (sticky notes, highlights with comment text).
+        try:
+            annot_lines: list[str] = []
+            for page in doc:
+                try:
+                    annots = list(page.annots() or [])
+                except Exception:
+                    annots = []
+                for annot in annots:
+                    try:
+                        info = annot.info or {}
+                    except Exception:
+                        info = {}
+                    content = (info.get("content") or "").strip()
+                    if content:
+                        annot_lines.append(content)
+            if annot_lines:
+                chunks.append("Annotations:\n" + "\n".join(annot_lines))
+        except Exception:
+            pass
+
+        # Hyperlinks — useful when an itinerary embeds booking URLs.
+        try:
+            link_urls: list[str] = []
+            for page in doc:
+                for link in page.get_links() or []:
+                    uri = link.get("uri")
+                    if uri:
+                        link_urls.append(uri)
+            if link_urls:
+                chunks.append("Links:\n" + "\n".join(link_urls))
+        except Exception:
+            pass
+
+        # OCR — always run when embedded text is sparse (scanned/image-only
+        # PDFs). Cheap-skip when there's already plenty of embedded text.
+        page_count = max(1, len(embedded_pages))
+        embedded_density = sum(len(p) for p in embedded_pages) / page_count
+        if embedded_density < 100:
+            ocr_text = _ocr_pdf_pages(doc)
+            if ocr_text:
+                chunks.append(ocr_text)
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+
+    combined = "\n\n".join(chunk for chunk in chunks if chunk and chunk.strip())
+    if not combined.strip():
+        # PyMuPDF gave us nothing usable — last resort, scan the bytes.
+        return _read_bytes_heuristic(path)
+    return combined[:30_000]
 
 
 def _ocr_pdf_pages(doc) -> str:

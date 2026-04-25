@@ -185,6 +185,32 @@ def build_buckets_for_trip(
     return created
 
 
+def delete_bucket(
+    session: Session, *, trip: Trip, bucket_id: int
+) -> Bucket:
+    """Remove a bucket from ``trip``. Detaches transactions before deleting.
+
+    Transactions that referenced this bucket keep their amount + category but
+    have ``bucket_id`` cleared, so the spend stays in Recent transactions
+    rather than being silently dropped.
+    """
+    from ..models import Transaction
+    bucket = session.exec(
+        select(Bucket).where(Bucket.id == bucket_id, Bucket.trip_id == trip.id)
+    ).first()
+    if bucket is None:
+        raise ValueError("bucket not found on this trip")
+    txs = session.exec(
+        select(Transaction).where(Transaction.bucket_id == bucket.id)
+    ).all()
+    for tx in txs:
+        tx.bucket_id = None
+        session.add(tx)
+    session.delete(bucket)
+    session.flush()
+    return bucket
+
+
 def transfer_between_buckets(
     session: Session, *, trip: Trip, from_id: int, to_id: int, amount: Decimal
 ) -> tuple[Bucket, Bucket]:

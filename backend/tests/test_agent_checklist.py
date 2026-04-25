@@ -179,6 +179,42 @@ def test_per_category_allocation_sums_to_budget_no_auto_buckets(client):
     assert buckets == []
 
 
+def test_destination_does_not_swallow_trailing_stopwords(client):
+    """Regression: 'going to Lisbon from May 2' must extract 'Lisbon', not 'Lisbon From May'."""
+    trip_id = _new_trip(client)
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "I'm going to Lisbon from May 2 to May 6, 2026."},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["trip"]["destination"] == "Lisbon"
+
+
+def test_with_currency_amount_does_not_become_companion_count(client):
+    """Regression: 'with 600 EUR' must not be parsed as '601 travellers'."""
+    trip_id = _new_trip(client)
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "Going to Lisbon May 2-6 2026 with 600 EUR. Solo."},
+    )
+    assert resp.status_code == 200
+    trip = resp.json()["trip"]
+    assert trip["companions"] == 1
+    assert float(trip["total_budget"]) == 600
+
+
+def test_with_n_companions_still_works(client):
+    """The tightened companion regex must still capture 'with 3 friends' style phrases."""
+    trip_id = _new_trip(client)
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "Going to Lisbon May 2-6 2026, budget 1200 EUR, with 3 friends."},
+    )
+    assert resp.status_code == 200
+    trip = resp.json()["trip"]
+    assert trip["companions"] == 4  # 3 + me
+
+
 def test_account_id_not_extracted_as_budget(client):
     """'link my bunq account 3620668' must not overwrite the budget."""
     trip_id = _new_trip(client)

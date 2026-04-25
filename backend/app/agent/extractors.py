@@ -223,7 +223,16 @@ def extract_from_text(text: str, *, today: date | None = None) -> ExtractedFacts
 # ---------------------------------------------------------------------------
 
 
-_PLACE_WORD = r"[A-Za-zÀ-ſ][A-Za-zÀ-ſ]+"
+# Words that must not be absorbed into a multi-word destination phrase.
+# Without this guard "going to Lisbon from May 2" matches the place phrase
+# as "Lisbon From May" (each word looks like a capitalised place to the
+# regex). Stop-words are kept lowercase here because the destination
+# patterns are compiled with re.IGNORECASE.
+_PLACE_STOP = (
+    r"(?:from|to|with|and|on|at|for|by|till|until|of|in|or|the|via|near|"
+    r"between|after|before)"
+)
+_PLACE_WORD = r"(?!" + _PLACE_STOP + r"\b)[A-Za-zÀ-ſ][A-Za-zÀ-ſ]+"
 _PLACE_PHRASE = r"(?:" + _PLACE_WORD + r")(?:[ \t]+" + _PLACE_WORD + r"){0,3}"
 
 _DEST_PATTERNS = [
@@ -426,7 +435,11 @@ def _extract_budget(text: str) -> tuple[Decimal | None, str | None]:
 
 _COMPANION_RE = re.compile(
     r"\b(alone|solo|couple|partner|wife|husband|spouse|family|friends?)\b|"
-    r"\b(with|plus)\s+(\d+)\b|"
+    # "with N <companion-noun>" — never match a bare "with N" because that
+    # false-fires on "with 600 EUR" / "with 25% buffer" etc.
+    r"\b(with|plus)\s+(\d+)\s+"
+    r"(?:others?|people|pax|travellers?|travelers?|companions?|kids?|"
+    r"children|adults?|friends?|of\s+us)\b|"
     r"\b(\d+)\s+(people|pax|travellers|travelers|of us)\b",
     re.IGNORECASE,
 )

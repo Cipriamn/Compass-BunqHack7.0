@@ -35,6 +35,11 @@ _SPECS: list[ToolSpec] = [
     ToolSpec("move_between_buckets", "Transfer allocation between buckets.", budget_tools.move_between_buckets),
     ToolSpec("set_bucket_allocation", "Override one bucket's allocation.", budget_tools.set_bucket_allocation),
     ToolSpec(
+        "delete_bucket",
+        "Remove a bucket from the trip. Detaches any transactions assigned to it.",
+        budget_tools.delete_bucket,
+    ),
+    ToolSpec(
         "suggest_redistribution",
         "Analyse budget buckets and propose fund transfers to top up low buckets from surplus ones. Non-mutating — presents a plan for user approval.",
         budget_tools.suggest_redistribution,

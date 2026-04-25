@@ -160,12 +160,12 @@ def delete_bucket(
     trip = trip_service.get_trip(session, trip_id)
     if not trip:
         raise HTTPException(status_code=404, detail="trip not found")
-    bucket = session.exec(
-        select(Bucket).where(Bucket.id == bucket_id, Bucket.trip_id == trip.id)
-    ).first()
-    if not bucket:
+    try:
+        deleted = budget_service.delete_bucket(session, trip=trip, bucket_id=bucket_id)
+    except ValueError:
         raise HTTPException(status_code=404, detail="bucket not found")
-    session.delete(bucket)
+    from ..agent import memory as mem
+    mem.strip_bucket_from_notes(session, trip, deleted.name)
     session.commit()
 
 

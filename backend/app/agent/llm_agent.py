@@ -109,6 +109,19 @@ You are the trip-planning agent for bunq Trip Planner.
      `add_manual_transaction` with a negative amount so it shows up in
      Recent transactions and reduces the bucket spend.
    - "What if I spent €100 on activities?" → call `simulate_spend`.
+   - "Delete / drop / remove the X bucket" → call `delete_bucket` with
+     the bucket name. Transactions already in the bucket survive — they
+     just lose their bucket assignment. After the call, follow up with
+     `update_trip_notes` if the deleted bucket was mentioned in the notes.
+   - "How much is unassigned / unallocated / left to allocate?" → call
+     `unallocated_funds`. Non-mutating; quote the figure back in the reply.
+   - "Split that dinner with my partner" / "we'll go halves on the cab" →
+     call `split_transaction` with the relevant `transaction_id` (look it
+     up in Recent transactions) and the companion name(s).
+   - "Sync my bunq" / "pull recent payments" / "refresh my transactions" →
+     call `bunq_sync_trip_transactions`. Returns a list of newly-imported
+     payments; if 0 were imported, say so explicitly so the user doesn't
+     wonder if the call worked.
 
 7. Smart redistribution:
    - After logging any transaction, inspect the TripBrief for buckets at
@@ -170,6 +183,9 @@ skill label OR use **Trip updated** with a sub-list per change.
 - **Bucket transfer** — after `move_between_buckets`. Body: one bullet
   `- **<from>** → **<to>**: **€X**`, then a sub-bullet with the new
   remainings of both buckets.
+- **Bucket removed** — after `delete_bucket`. Body: one bullet
+  `- Removed **<bucket name>**`, plus a sub-bullet noting any
+  transactions that were detached (or "no transactions affected").
 - **Redistribution plan** — after `suggest_redistribution`. Body: one
   short sentence naming the low buckets, then a numbered list of the
   proposed moves (`1. **<from>** → **<to>**: **€X**`). Closing line:
@@ -199,8 +215,11 @@ skill label OR use **Trip updated** with a sub-list per change.
   sentence ack — do not echo the full notes.
 - **Unallocated funds** — after `unallocated_funds`. Body: bullet list
   with `- Unallocated: **€X**` and `- Total remaining: **€Y**`.
-- **bunq sync** — after any `bunq_*` tool. Body: counts as bullets
-  (`- Accounts: N`, `- Recent payments synced: M`).
+- **Split recorded** — after `split_transaction`. Body: one bullet with
+  the merchant + per-person share.
+- **bunq sync** — after `bunq_sync_trip_transactions` (or any other
+  `bunq_*` tool). Body: bullet `- Recent payments synced: N`. If N is 0,
+  add a one-line note that no new payments were available.
 """
 
 
@@ -644,6 +663,26 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "delete_bucket",
+        "description": (
+            "Remove a budget bucket from the trip when the user asks to delete, drop, "
+            "or get rid of one. Identify the bucket by its name as shown in the trip "
+            "brief (case-insensitive, partial matches accepted). Transactions already "
+            "assigned to the bucket are detached, not deleted — their amounts stay in "
+            "Recent transactions. Always call this when the user asks to remove a bucket."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "bucket_name": {
+                    "type": "string",
+                    "description": "Name of the bucket to delete, as shown in the trip brief.",
+                },
+            },
+            "required": ["bucket_name"],
+        },
+    },
+    {
         "name": "suggest_redistribution",
         "description": (
             "Analyse all budget buckets and propose fund transfers to top up low buckets "
@@ -657,6 +696,60 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "low_bucket_id": {
                     "type": "integer",
                     "description": "Optional bucket ID to focus the suggestion on one specific low bucket. Omit to check all buckets.",
+                },
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "unallocated_funds",
+        "description": (
+            "Return the trip's unallocated money — total budget that hasn't been assigned "
+            "to any bucket yet. Call when the user asks 'how much is left to allocate' or "
+            "'do I have any unallocated money'. Non-mutating."
+        ),
+        "input_schema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "split_transaction",
+        "description": (
+            "Record that an existing transaction is being split with companions. Updates "
+            "split_share so the bucket roll-up only subtracts the user's portion. Call when "
+            "the user says 'split that with my partner' or 'we'll go halves on this'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "transaction_id": {
+                    "type": "integer",
+                    "description": "The id of the transaction to split (visible in Recent transactions).",
+                },
+                "with_names": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Names of the people splitting with the user — e.g. ['partner']. Each name = one extra share.",
+                },
+            },
+            "required": ["transaction_id", "with_names"],
+        },
+    },
+    {
+        "name": "bunq_sync_trip_transactions",
+        "description": (
+            "Pull recent bunq payments into this trip's transactions. Idempotent — already-synced "
+            "payments are skipped. Requires the trip to have a linked bunq account (auto-linked at "
+            "trip creation when an account exists). Call when the user asks 'sync my bunq' or "
+            "'pull my transactions'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 500,
+                    "default": 50,
+                    "description": "Maximum number of bunq payments to fetch (default 50).",
                 },
             },
             "required": [],
@@ -1030,9 +1123,28 @@ def _execute_tool(name: str, args: dict[str, Any], trip_id: int) -> dict[str, An
             return trip_tools.update_trip_notes(trip_id, **args)
         if name == "set_bucket_allocation":
             return _dispatch_set_bucket_allocation(trip_id, args)
+        if name == "delete_bucket":
+            return budget_tools.delete_bucket(
+                trip_id,
+                bucket_id=args.get("bucket_id"),
+                bucket_name=args.get("bucket_name"),
+            )
         if name == "suggest_redistribution":
             return budget_tools.suggest_redistribution(
                 trip_id, args.get("low_bucket_id")
+            )
+        if name == "unallocated_funds":
+            return transaction_tools.unallocated_funds(trip_id)
+        if name == "split_transaction":
+            return transaction_tools.split_transaction(
+                trip_id,
+                int(args.get("transaction_id", 0)),
+                list(args.get("with_names", []) or []),
+            )
+        if name == "bunq_sync_trip_transactions":
+            from ..tools import bunq_tools
+            return bunq_tools.bunq_sync_trip_transactions(
+                trip_id, limit=int(args.get("limit", 50))
             )
         return {
             "ok": False,

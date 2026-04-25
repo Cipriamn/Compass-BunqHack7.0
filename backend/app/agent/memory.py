@@ -115,7 +115,13 @@ class TripBrief:
                         "(budget not yet assigned to any bucket — flexible buffer)"
                     )
         if self.trip_notes:
-            lines.append(f"\n**Agent notes:**\n{self.trip_notes}")
+            lines.append(
+                "\n**Agent notes** (the Budget buckets list above is the "
+                "authoritative current state — if these notes mention a "
+                "bucket not in that list, it has been deleted; call "
+                "`update_trip_notes` to fix the stale reference):"
+            )
+            lines.append(self.trip_notes)
         return "\n".join(lines)
 
 
@@ -215,6 +221,42 @@ def auto_generate_notes(brief: TripBrief) -> str:
 def save_notes(session: Session, trip: Trip, notes: str) -> None:
     agent_sess = trip_service.get_or_create_session(session, trip)
     agent_sess.trip_notes = notes
+    agent_sess.updated_at = datetime.now(tz=timezone.utc)
+    session.add(agent_sess)
+    session.flush()
+
+
+def strip_bucket_from_notes(session: Session, trip: Trip, bucket_name: str) -> None:
+    """Remove any line in ``trip_notes`` that mentions ``bucket_name``.
+
+    Called after a bucket is deleted so the agent's stored prose stays
+    consistent with the structured brief. The match is case-insensitive
+    and bounded to whole-word occurrences to avoid clipping unrelated
+    sentences (e.g. deleting a "Food" bucket should not strip a line
+    that happens to say "fast-food cravings").
+    """
+    if not bucket_name:
+        return
+    agent_sess = trip_service.get_or_create_session(session, trip)
+    notes = agent_sess.trip_notes or ""
+    if not notes:
+        return
+    needle = bucket_name.strip().lower()
+    if not needle:
+        return
+    import re
+    pattern = re.compile(r"\b" + re.escape(needle) + r"\b", re.IGNORECASE)
+    kept: list[str] = []
+    changed = False
+    for line in notes.splitlines():
+        if pattern.search(line):
+            changed = True
+            continue
+        kept.append(line)
+    if not changed:
+        return
+    cleaned = "\n".join(kept).strip()
+    agent_sess.trip_notes = cleaned or None
     agent_sess.updated_at = datetime.now(tz=timezone.utc)
     session.add(agent_sess)
     session.flush()

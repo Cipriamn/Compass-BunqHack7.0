@@ -33,6 +33,7 @@ export default function UploadDropzone({ onFiles, disabled }: Props) {
         type="file"
         multiple
         className="hidden"
+        accept="image/*,application/pdf,text/plain,text/csv,application/json,audio/*"
         onChange={(e) => {
           handle(e.target.files);
           e.target.value = "";
