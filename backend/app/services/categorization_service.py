@@ -92,11 +92,18 @@ def _llm_categorize(description: str | None, merchant: str | None) -> BucketCate
             return None
         client = anthropic.Anthropic(api_key=settings.anthropic_api_key_value)
         prompt = (
-            "Categorize this bank transaction into exactly one of: "
-            "food, transport, accommodation, activities, shopping, emergency, other.\n"
+            "You are classifying a bank transaction for a travel budget app.\n"
+            "Pick the BEST matching category from this list:\n"
+            "  food        — restaurants, cafes, bars, grocery stores, supermarkets, food delivery\n"
+            "  transport   — flights, trains, buses, metro, taxis, Uber, bike rental, parking\n"
+            "  accommodation — hotels, hostels, Airbnb, apartments\n"
+            "  activities  — museums, tours, tickets, concerts, sports, excursions\n"
+            "  shopping    — clothing, electronics, sports gear, souvenirs, department stores, markets\n"
+            "  emergency   — pharmacies, hospitals, clinics, doctors\n"
+            "  other       — ONLY use this if none of the above fits at all\n\n"
             f"Merchant: {merchant or 'unknown'}\n"
-            f"Description: {description or 'unknown'}\n"
-            "Reply with a single lowercase word from the list above. Nothing else."
+            f"Description: {description or 'unknown'}\n\n"
+            "Reply with a single lowercase word. No explanation."
         )
         message = client.messages.create(
             model="claude-haiku-4-5",
@@ -141,7 +148,9 @@ def categorize_with_llm_fallback(
         return kw_result, False
 
     llm_result = _llm_categorize(description, merchant)
-    if llm_result is not None and llm_result != BucketCategory.OTHER:
+    if llm_result is not None:
+        # LLM ran — always mark llm_categorized so the UI can show the toast,
+        # even when the best answer is "other".
         return llm_result, True
 
     return BucketCategory.OTHER, False

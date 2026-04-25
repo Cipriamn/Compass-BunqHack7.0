@@ -173,9 +173,10 @@ export default function LiveTransactionFeed({ tripId, recentTransactions, curren
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-bunq-blue flex-shrink-0">✦</span>
             <span className="text-white/80 truncate">
-              <span className="font-medium">{toast.merchantName}</span>
-              {" "}auto-categorized as{" "}
-              <span className="capitalize font-medium text-white">{toast.category}</span>
+              AI sorted{" "}
+              <span className="font-medium text-white">{toast.merchantName}</span>
+              {" "}into{" "}
+              <span className="capitalize font-semibold text-bunq-accent">{toast.category}</span>
             </span>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
