@@ -14,6 +14,72 @@ source or `README.md`.
 - Deployed as `main` on `git@github.com:Cipriamn/BunqHackathon` (via
   `ssh://git@ssh.github.com:443/...` — see Environment quirks).
 
+## Project setup
+
+**Prerequisites** — already provided by the devcontainer; install manually
+if you're not using it:
+
+| Tool | Version | Why |
+|---|---|---|
+| Python | 3.11 | backend |
+| Node | 24 | frontend (Vite + React 18) |
+| npm | 11 | frontend |
+| `tesseract-ocr` | system pkg | OCR fallback for image uploads (`apt install tesseract-ocr`) |
+
+Tesseract is optional — image OCR silently degrades to "no text" without
+it. PDF text extraction (PyMuPDF / `fitz`) is a Python wheel and works
+out of the box.
+
+**First-time setup:**
+
+```bash
+# 1. Install deps
+cd /workspaces/prr/backend && pip install -r requirements.txt
+cd /workspaces/prr/frontend && npm install
+
+# 2. Create backend/.env (everything is optional — leave blank for full
+#    mock mode. The bootstrap hook auto-provisions a bunq Sandbox key
+#    on first run if BUNQ_API_KEY is empty and AUTO_PROVISION is on.)
+cat > /workspaces/prr/backend/.env <<'EOF'
+# --- agent (optional — leave blank to use rule-based extractor) ---
+AGENT_PROVIDER=anthropic
+ANTHROPIC_API_KEY=
+
+# --- bunq (optional — mock client kicks in when blank) ---
+BUNQ_API_KEY=
+BUNQ_ENVIRONMENT=SANDBOX
+BUNQ_AUTO_PROVISION_SANDBOX=true
+
+# --- web search / shopping advisor (optional) ---
+BRAVE_SEARCH_API_KEY=
+EOF
+
+# 3. Verify tests pass before touching anything
+cd /workspaces/prr/backend && python -m pytest -q
+```
+
+**Environment variables** (all optional, all read from `backend/.env`):
+
+| Var | Purpose | Default |
+|---|---|---|
+| `AGENT_PROVIDER` | `rules` (deterministic) or `anthropic` (Haiku 4.5) | `rules` |
+| `ANTHROPIC_API_KEY` | required only if provider is `anthropic` | empty → falls back to rules |
+| `BUNQ_API_KEY` | enables real bunq Sandbox calls | empty → mock client |
+| `BUNQ_ENVIRONMENT` | `SANDBOX` or `PRODUCTION` | `SANDBOX` |
+| `BUNQ_AUTO_PROVISION_SANDBOX` | auto-create a Sandbox user + sugar-daddy €500 on first boot | `true` |
+| `BRAVE_SEARCH_API_KEY` | enables `web_search` and `find_better_options` LLM tools | empty → tools return `not_configured` |
+| `DATABASE_URL` | SQLite by default; Postgres URL also works | `sqlite:///./trip_planner.db` |
+| `UPLOAD_DIR` | where uploaded files land | `./uploads` |
+
+**Demo flow with zero credentials** — everything works:
+- Mock bunq client returns one account + a few sample transactions.
+- Rule-based agent extracts destination/dates/budget from typed text +
+  uploaded PDFs/images.
+- The chat UI accepts messages and uploads.
+
+Add an Anthropic key to upgrade the agent to Claude Haiku 4.5 with full
+tool use. Add a Brave key to unlock the shopping advisor.
+
 ## Quick commands
 
 ```bash

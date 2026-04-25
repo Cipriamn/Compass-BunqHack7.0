@@ -684,12 +684,41 @@ class AnthropicPlannerAgent:
                 )
             messages.append({"role": "user", "content": tool_results})
 
+        # If the model only emitted tool_use blocks (no natural-language text),
+        # force a wrap-up turn with tools disabled so the user actually gets a
+        # reply. Without this, the user keeps seeing the generic GREETING even
+        # though tools ran — looks like the agent is stuck in a loop.
+        if not text_reply and actions:
+            try:
+                wrap = client.messages.create(
+                    model=LLM_MODEL_ID,
+                    max_tokens=512,
+                    system=[{"type": "text", "text": SYSTEM_PROMPT}],
+                    messages=messages
+                    + [
+                        {
+                            "role": "user",
+                            "content": (
+                                "Summarise what you just did and ask the user "
+                                "for the next missing piece. One short paragraph."
+                            ),
+                        }
+                    ],
+                )
+                wrap_text = "\n".join(
+                    b.text for b in wrap.content if b.type == "text"
+                ).strip()
+                if wrap_text:
+                    text_reply = wrap_text
+            except Exception as exc:  # pragma: no cover — best-effort
+                logger.warning("Wrap-up call failed: %s", exc)
+
         # Pull tool-call side effects (separate session.commit()s) into view.
         session.refresh(trip)
         _sync_checklist(checklist, trip, actions)
         checklist = agent_state.save_checklist(session, trip, checklist)
 
-        reply = text_reply or prompts.GREETING
+        reply = text_reply or _summarise_actions(actions) or prompts.GREETING
         return AgentTurn(
             reply=reply,
             actions=actions,
@@ -703,6 +732,23 @@ class AnthropicPlannerAgent:
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
+
+
+def _summarise_actions(actions: list[dict[str, Any]]) -> str:
+    """Deterministic last-resort reply built from successful tool calls.
+
+    Used only when both the agentic loop and the wrap-up call produce no
+    natural-language reply — better than echoing GREETING.
+    """
+    successful = [a["tool"] for a in actions if a.get("result", {}).get("ok")]
+    if not successful:
+        return ""
+    seen: list[str] = []
+    for tool in successful:
+        if tool not in seen:
+            seen.append(tool)
+    pretty = ", ".join(t.replace("_", " ") for t in seen)
+    return f"Done — applied: {pretty}. Tell me what to do next."
 
 
 def _build_user_turn(
@@ -728,7 +774,15 @@ def _build_user_turn(
         .where(AgentMessage.trip_id == trip.id)
         .order_by(AgentMessage.created_at)
     ).all()
-    summary, recent_messages = mem.get_llm_context(session, trip, list(messages))
+    # The current user turn is already saved to DB by the route handler
+    # before agent.respond runs, so it appears as the last entry. Drop it
+    # here — the prompt renders it explicitly as USER MESSAGE below, and
+    # showing it twice causes the model to re-process the same input
+    # (and re-fire tools) on every turn.
+    history = list(messages)
+    if history and history[-1].role == "user":
+        history = history[:-1]
+    summary, recent_messages = mem.get_llm_context(session, trip, history)
 
     parts: list[str] = [brief.to_prompt_block(), ""]
 
