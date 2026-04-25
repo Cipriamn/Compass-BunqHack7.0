@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getChecklist } from "../api/agent";
+import { ApiError } from "../api/client";
 import type { Checklist } from "../types";
 import ChatFab from "../components/ChatFab";
 import ChatModal from "../components/ChatModal";
@@ -10,6 +11,10 @@ import { useTripStore } from "../store/useTripStore";
 
 interface Props {
   tripId: number;
+}
+
+function is404(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404;
 }
 
 export default function TripPage({ tripId }: Props) {
@@ -30,7 +35,15 @@ export default function TripPage({ tripId }: Props) {
   const checklistQuery = useQuery<Checklist>({
     queryKey: ["trip", tripId, "checklist"],
     queryFn: () => getChecklist(tripId),
+    retry: (_, err) => !is404(err),
   });
+
+  // Trip deleted or never existed — go home.
+  useEffect(() => {
+    if (is404(checklistQuery.error)) {
+      window.location.hash = "";
+    }
+  }, [checklistQuery.error]);
 
   const checklist = checklistQuery.data ?? { items: [] };
 

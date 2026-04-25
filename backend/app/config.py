@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     bunq_environment: BunqEnvironment = BunqEnvironment.SANDBOX
     bunq_context_file: Path = Path("./.bunq_sandbox_context.conf")
 
+    # Startup hook that auto-provisions a bunq Sandbox user when the
+    # existing BUNQ_API_KEY is empty or no longer works. Sandbox-only —
+    # never runs against production. Disable in tests or when you want
+    # to control credentials manually.
+    bunq_auto_provision_sandbox: bool = True
+
     # --- agent ----------------------------------------------------------
     agent_provider: AgentProvider = AgentProvider.RULES
     anthropic_api_key: SecretStr = Field(default=SecretStr(""))
@@ -60,8 +66,17 @@ class Settings(BaseSettings):
     def bunq_api_key_value(self) -> str:
         return self.bunq_api_key.get_secret_value()
 
+    def anthropic_api_key_value(self) -> str:
+        return self.anthropic_api_key.get_secret_value()
+
+    def openai_api_key_value(self) -> str:
+        return self.openai_api_key.get_secret_value()
+
     def has_bunq_credentials(self) -> bool:
         return bool(self.bunq_api_key_value())
+
+    def has_anthropic_credentials(self) -> bool:
+        return bool(self.anthropic_api_key_value())
 
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

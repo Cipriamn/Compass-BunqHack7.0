@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import List
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -20,6 +21,8 @@ from ..schemas import (
 )
 from ..services import trip_service
 from . import uploads as uploads_router
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/trips/{trip_id}/agent", tags=["agent"])
 
@@ -94,7 +97,21 @@ async def chat(
     session.refresh(trip)
 
     agent = get_planner_agent()
+    logger.info(
+        "[chat] trip=%s agent=%s user_message=%r uploads=%d",
+        trip.id,
+        type(agent).__name__,
+        (user_payload[:120] + "…") if len(user_payload) > 120 else user_payload,
+        len(upload_summaries),
+    )
     turn = agent.respond(session, trip, user_payload, extra_text="\n".join(extracted_parts))
+    tool_names = [a.get("tool") for a in turn.actions]
+    logger.info(
+        "[chat] trip=%s tools_called=%s reply_chars=%d",
+        trip.id,
+        tool_names or "[]",
+        len(turn.reply),
+    )
 
     # Each tool call committed in its own session; refresh our view.
     session.refresh(trip)

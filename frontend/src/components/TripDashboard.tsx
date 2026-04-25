@@ -1,5 +1,7 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getDashboard } from "../api/trips";
+import { ApiError } from "../api/client";
 import type { TripDashboard as Dashboard } from "../types";
 import BudgetBucketCard from "./BudgetBucketCard";
 import BucketEditor from "./BucketEditor";
@@ -14,7 +16,14 @@ export default function TripDashboard({ tripId }: Props) {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["trip", tripId, "dashboard"],
     queryFn: () => getDashboard(tripId),
+    retry: (_, err) => !(err instanceof ApiError && err.status === 404),
   });
+
+  useEffect(() => {
+    if (error instanceof ApiError && error.status === 404) {
+      window.location.hash = "";
+    }
+  }, [error]);
 
   if (isLoading) {
     return <div className="card">Loading dashboard…</div>;

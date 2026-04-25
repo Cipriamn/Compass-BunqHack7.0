@@ -34,6 +34,19 @@ def link_account(trip_id: int, account_id: int) -> dict:
     return result
 
 
+@router.post("/accounts/{account_id}/sandbox_topup")
+def sandbox_topup(account_id: int, amount: float = 500.0) -> dict:
+    """Demo top-up endpoint — routes through the sugar daddy sandbox user.
+
+    Handy when you want to trigger a top-up from curl/Postman without
+    going through the chat agent.
+    """
+    result = bunq_tools.bunq_sandbox_topup(account_id, amount)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result)
+    return result
+
+
 # --- Travel detection --------------------------------------------------
 
 location_router = APIRouter(prefix="/api/location", tags=["location"])

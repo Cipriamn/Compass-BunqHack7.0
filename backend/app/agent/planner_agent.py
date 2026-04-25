@@ -422,11 +422,48 @@ def _acknowledge(
     return "Got it — " + ", ".join(pieces) + "."
 
 
-_agent_singleton: PlannerAgent | None = None
+_agent_singleton: Any | None = None
 
 
-def get_planner_agent() -> PlannerAgent:
+def get_planner_agent():
+    """Return the configured planner agent singleton.
+
+    * ``AGENT_PROVIDER=anthropic`` + ``ANTHROPIC_API_KEY`` set → Claude
+      Haiku 4.5 via the Anthropic SDK, with structured tool use. Falls
+      back to rules on API errors.
+    * Otherwise → deterministic rule-based extractor.
+
+    The rule-based agent always works with no external dependencies, so
+    demos never hang waiting on a provider.
+    """
     global _agent_singleton
-    if _agent_singleton is None:
-        _agent_singleton = PlannerAgent()
+    if _agent_singleton is not None:
+        return _agent_singleton
+    settings = get_settings()
+    if (
+        settings.agent_provider == AgentProvider.ANTHROPIC
+        and settings.has_anthropic_credentials()
+    ):
+        try:
+            from .llm_agent import AnthropicPlannerAgent
+
+            _agent_singleton = AnthropicPlannerAgent(settings)
+            logger.info("Using AnthropicPlannerAgent (%s).", "claude-haiku-4-5")
+            return _agent_singleton
+        except Exception as exc:
+            logger.warning(
+                "Falling back to rule-based agent — could not init Anthropic: %s",
+                exc,
+            )
+    if settings.agent_provider == AgentProvider.ANTHROPIC and not settings.has_anthropic_credentials():
+        logger.warning(
+            "AGENT_PROVIDER=anthropic but ANTHROPIC_API_KEY is empty — using rule-based agent."
+        )
+    _agent_singleton = PlannerAgent()
     return _agent_singleton
+
+
+def reset_planner_agent() -> None:
+    """Reset the cached agent. Useful in tests or after config reload."""
+    global _agent_singleton
+    _agent_singleton = None
