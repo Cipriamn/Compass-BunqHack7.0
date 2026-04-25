@@ -42,7 +42,7 @@ export default function TripCreation({
       <div>
         <label className="text-sm font-medium text-white/80">Trip name</label>
         <input
-          className="input mt-1"
+          className="input mt-1 focus:border-white/40 focus:ring-white/10"
           placeholder="Barcelona 2026"
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -52,7 +52,7 @@ export default function TripCreation({
       <div>
         <label className="text-sm font-medium text-white/80">Destination (optional)</label>
         <input
-          className="input mt-1"
+          className="input mt-1 focus:border-white/40 focus:ring-white/10"
           placeholder="Barcelona"
           value={destination}
           onChange={(e) => setDestination(e.target.value)}
