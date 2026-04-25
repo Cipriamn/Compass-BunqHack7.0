@@ -1,10 +1,7 @@
-import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteTrip, listTrips } from "../api/trips";
 import type { Trip } from "../types";
-import Modal from "../components/Modal";
 import TravelDetectionBanner from "../components/TravelDetectionBanner";
-import TripCreation from "../components/TripCreation";
 import { useTripStore } from "../store/useTripStore";
 
 const DESTINATION_GRADIENTS: Record<string, string> = {
@@ -29,38 +26,6 @@ function tripGradient(destination: string | null): string {
 export default function HomePage() {
   const queryClient = useQueryClient();
   const tripsQuery = useQuery({ queryKey: ["trips"], queryFn: listTrips });
-  const [showCreate, setShowCreate] = useState(false);
-  const [prefill, setPrefill] = useState<{ name: string; destination: string } | null>(null);
-  const [homeHash, setHomeHash] = useState(window.location.hash);
-  const markJustCreated = useTripStore((s) => s.markJustCreated);
-  const newTripRequested = useTripStore((s) => s.newTripRequested);
-  const clearNewTripRequest = useTripStore((s) => s.clearNewTripRequest);
-
-  // Sidebar "+ New Trip" triggers this
-  useEffect(() => {
-    if (newTripRequested) {
-      setPrefill(null);
-      setShowCreate(true);
-      clearNewTripRequest();
-    }
-  }, [newTripRequested, clearNewTripRequest]);
-
-  useEffect(() => {
-    const syncHash = () => setHomeHash(window.location.hash);
-    window.addEventListener("hashchange", syncHash);
-    return () => window.removeEventListener("hashchange", syncHash);
-  }, []);
-
-  useEffect(() => {
-    const targetId = homeHash.startsWith("#/settings")
-      ? "settings-section"
-      : homeHash.startsWith("#/trips")
-        ? "my-trips-section"
-        : "dashboard-section";
-    const node = document.getElementById(targetId);
-    node?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [homeHash]);
-
   const deleteMutation = useMutation({
     mutationFn: (tripId: number) => deleteTrip(tripId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["trips"] }),
@@ -70,46 +35,16 @@ export default function HomePage() {
     window.location.hash = `#/trip/${trip.id}`;
   };
 
-  const handleCreated = (trip: Trip) => {
-    queryClient.invalidateQueries({ queryKey: ["trips"] });
-    markJustCreated(trip.id);
-    openTrip(trip);
-  };
-
   const trips = tripsQuery.data ?? [];
   const activeTrip = trips.find((t) => t.status === "active") ?? trips[0] ?? null;
   const pastTrips = trips.filter((t) => t !== activeTrip);
 
   return (
     <div className="p-6 space-y-8">
-      <TravelDetectionBanner
-        onCreateTrip={(p) => {
-          setPrefill(p);
-          setShowCreate(true);
-        }}
-      />
-
-      <Modal
-        open={showCreate}
-        onClose={() => setShowCreate(false)}
-        title="Create a trip"
-        compact
-      >
-        <div className="p-5">
-          <TripCreation
-            initialName={prefill?.name}
-            initialDestination={prefill?.destination}
-            onCreated={(trip) => {
-              setShowCreate(false);
-              handleCreated(trip);
-            }}
-            onCancel={() => setShowCreate(false)}
-          />
-        </div>
-      </Modal>
+      <TravelDetectionBanner />
 
       {/* Page header */}
-      <div id="dashboard-section">
+      <div>
         <h1 className="text-3xl font-bold text-white">Hub</h1>
         <p className="text-white/50 text-sm mt-1">Your command center.</p>
       </div>
@@ -130,20 +65,19 @@ export default function HomePage() {
           <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase mb-3">
             Active Journey
           </div>
-          <div className="w-full text-left rounded-xl overflow-hidden border border-white/[0.08] group">
+          <button
+            className="w-full text-left rounded-xl overflow-hidden border border-white/[0.08] group cursor-pointer"
+            onClick={() => openTrip(activeTrip)}
+          >
             <div
               className={`relative bg-gradient-to-br ${tripGradient(activeTrip.destination)} p-5 min-h-[160px] flex flex-col justify-between`}
             >
-              <div className="absolute top-3 left-3 right-3 flex items-start justify-between gap-3">
-                <button
-                  className="rounded-lg bg-black/35 px-3 py-1.5 text-xs font-medium text-white/90 hover:bg-black/45 transition"
-                  onClick={() => openTrip(activeTrip)}
-                >
-                  Open trip
-                </button>
+              {/* Delete button — stops propagation so it doesn't open the trip */}
+              <div className="absolute top-3 right-3">
                 <button
                   className="rounded-lg bg-black/35 px-3 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/30 transition"
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.stopPropagation();
                     if (confirm(`Delete "${activeTrip.name}"?`)) deleteMutation.mutate(activeTrip.id);
                   }}
                 >
@@ -152,7 +86,7 @@ export default function HomePage() {
               </div>
 
               {/* Stats row */}
-              <div className="flex gap-3 justify-end pt-10">
+              <div className="flex gap-3 justify-end pt-8">
                 {activeTrip.start_date && activeTrip.end_date && (
                   <StatPill label="Days remaining" value={daysLeft(activeTrip)} />
                 )}
@@ -184,13 +118,13 @@ export default function HomePage() {
                 </div>
               </div>
             </div>
-          </div>
+          </button>
         </section>
       )}
 
       {/* Past adventures */}
       {pastTrips.length > 0 && (
-        <section id="my-trips-section">
+        <section>
           <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase mb-3">
             Past Adventures
           </div>
@@ -215,15 +149,6 @@ export default function HomePage() {
           No trips yet — click <b>New Trip</b> to start planning.
         </div>
       )}
-
-      <section id="settings-section" className="card">
-        <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase mb-3">
-          Settings
-        </div>
-        <div className="text-sm text-white/70">
-          Settings are not fully built yet. For now, bunq mode and agent provider are shown in the sidebar under the Compass logo.
-        </div>
-      </section>
     </div>
   );
 }
