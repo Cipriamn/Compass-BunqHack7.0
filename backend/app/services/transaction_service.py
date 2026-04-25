@@ -100,53 +100,38 @@ def ingest_from_bunq(
 
 
 def simulate_one_incoming(session: Session, trip: Trip) -> Transaction:
-    """Simulate a single bunq payment arriving right now.
-
-    Mimics a real bunq webhook: picks a merchant from a mixed pool (some
-    keyword-matchable, some deliberately ambiguous), runs the full
-    categorization pipeline (keyword → LLM fallback), then links to the
-    matching bucket. llm_categorized reflects whether Haiku was needed.
-    """
+    """Simulate a single bunq payment arriving right now."""
     import uuid as _uuid
 
-    # Flat pool of (merchant_name, low, high).
-    # ~half are recognisable by keywords; the rest are realistic but
-    # ambiguous so the LLM fallback actually gets exercised in demos.
-    _POOL: list[tuple[str, float, float]] = [
-        # keyword-matchable
-        ("Tapas 24", 12, 48),
-        ("Uber BCN", 8, 22),
-        ("Sagrada Família Tickets", 26, 36),
-        ("Zara Passeig de Gràcia", 25, 90),
-        ("Farmàcia Clot", 12, 45),
-        ("Hotel Arts Barcelona", 180, 300),
-        ("Gelato Giovanni", 3, 9),
-        ("Café de l'Acadèmia", 18, 55),
-        ("TMB Metro", 2.40, 2.40),
-        ("Museu Picasso", 12, 14),
-        # ambiguous — need LLM
-        ("Consum", 8, 35),           # Spanish supermarket
-        ("Lidl Sant Antoni", 10, 40),
-        ("Decathlon Glòries", 20, 90),
-        ("Fnac Triangle", 15, 80),
-        ("Bicing", 2, 6),            # Barcelona bike-share
-        ("Tram T4", 2.40, 2.40),     # Barcelona tram
-        ("Primark Portal de l'Àngel", 15, 70),
-        ("Cortefiel", 20, 75),
-        ("Veritas Bio", 10, 35),     # organic grocery
-        ("Mercantic", 5, 40),        # antique market
-        ("Punt de Trobada", 8, 25),  # local eatery
-        ("CaixaBank ATM", 20, 100),
+    # (merchant_name, low, high, category)
+    _POOL: list[tuple[str, float, float, BucketCategory]] = [
+        ("Tapas 24", 12, 48, BucketCategory.FOOD),
+        ("Café de l'Acadèmia", 18, 55, BucketCategory.FOOD),
+        ("La Paradeta", 22, 60, BucketCategory.FOOD),
+        ("Gelato Giovanni", 3, 9, BucketCategory.FOOD),
+        ("Consum", 8, 35, BucketCategory.FOOD),
+        ("Lidl Sant Antoni", 10, 40, BucketCategory.FOOD),
+        ("Uber BCN", 8, 22, BucketCategory.TRANSPORT),
+        ("TMB Metro", 2.40, 2.40, BucketCategory.TRANSPORT),
+        ("Barcelona Taxi", 10, 30, BucketCategory.TRANSPORT),
+        ("Bicing", 2, 6, BucketCategory.TRANSPORT),
+        ("Sagrada Família Tickets", 26, 36, BucketCategory.ACTIVITIES),
+        ("Museu Picasso", 12, 14, BucketCategory.ACTIVITIES),
+        ("Park Güell", 10, 10, BucketCategory.ACTIVITIES),
+        ("Flamenco Cordobes", 45, 75, BucketCategory.ACTIVITIES),
+        ("Zara Passeig de Gràcia", 25, 90, BucketCategory.SHOPPING),
+        ("Decathlon Glòries", 20, 90, BucketCategory.SHOPPING),
+        ("Fnac Triangle", 15, 80, BucketCategory.SHOPPING),
+        ("Farmàcia Clot", 12, 45, BucketCategory.EMERGENCY),
+        # intentionally other — misc spend that doesn't fit a category
+        ("CaixaBank ATM", 20, 100, BucketCategory.OTHER),
+        ("Vodafone ES Roaming", 5, 15, BucketCategory.OTHER),
+        ("Correos", 3, 8, BucketCategory.OTHER),
     ]
 
     rng = random.Random()
-    merchant_name, low, high = rng.choice(_POOL)
+    merchant_name, low, high, category = rng.choice(_POOL)
     amount = Decimal(f"{rng.uniform(low, high):.2f}")
-
-    # Let the categorization pipeline decide (keyword first, LLM fallback).
-    category, llm_used = categorization_service.categorize_tracked(
-        merchant_name, merchant_name
-    )
 
     buckets = session.exec(select(Bucket).where(Bucket.trip_id == trip.id)).all()
     if not buckets:
@@ -171,7 +156,6 @@ def simulate_one_incoming(session: Session, trip: Trip) -> Transaction:
         source=TransactionSource.BUNQ,
         bunq_payment_id=-(abs(hash(_uuid.uuid4())) % (10 ** 9)),
         counterparty_iban_masked=f"NL{rng.randint(10,99)}BUNQ{rng.randint(1000,9999)}",
-        llm_categorized=llm_used,
     )
     session.add(tx)
     session.flush()
@@ -265,9 +249,7 @@ def _dto_to_transaction(
     buckets: dict[BucketCategory, Bucket],
     source: TransactionSource,
 ) -> Transaction:
-    category, llm_used = categorization_service.categorize_tracked(
-        dto.description, dto.merchant_name
-    )
+    category = categorization_service.categorize(dto.description, dto.merchant_name)
     bucket = buckets.get(category)
     return Transaction(
         trip_id=trip.id,  # type: ignore[arg-type]
@@ -281,7 +263,6 @@ def _dto_to_transaction(
         source=source,
         bunq_payment_id=dto.id if source == TransactionSource.BUNQ else None,
         counterparty_iban_masked=dto.counterparty_iban_masked,
-        llm_categorized=llm_used,
     )
 
 
@@ -296,11 +277,8 @@ def add_manual_transaction(
     occurred_at: datetime | None = None,
     category: BucketCategory | None = None,
 ) -> Transaction:
-    llm_used = False
     if category is None:
-        category, llm_used = categorization_service.categorize_tracked(
-            description, merchant
-        )
+        category = categorization_service.categorize(description, merchant)
     buckets = _bucket_index(session, trip.id)  # type: ignore[arg-type]
     bucket = buckets.get(category)
     tx = Transaction(
@@ -313,48 +291,10 @@ def add_manual_transaction(
         occurred_at=occurred_at or datetime.now(tz=timezone.utc),
         category=category,
         source=TransactionSource.MANUAL,
-        llm_categorized=llm_used,
     )
     session.add(tx)
     session.flush()
     return tx
-
-
-def recategorize_other_transactions(session: Session, trip: Trip) -> list[Transaction]:
-    """Re-run categorization on every OTHER-category transaction for this trip.
-
-    Runs keyword match first, then LLM fallback.  Updates category, bucket_id,
-    and llm_categorized in place.  Returns only the transactions that changed.
-    """
-    txs = session.exec(
-        select(Transaction).where(
-            Transaction.trip_id == trip.id,
-            Transaction.category == BucketCategory.OTHER,
-        )
-    ).all()
-    if not txs:
-        return []
-
-    bucket_map: dict[BucketCategory, "Bucket"] = {}
-    for b in session.exec(select(Bucket).where(Bucket.trip_id == trip.id)).all():
-        if b.category not in bucket_map:
-            bucket_map[b.category] = b
-
-    changed: list[Transaction] = []
-    for tx in txs:
-        new_cat, llm_used = categorization_service.categorize_tracked(
-            tx.description, tx.merchant_name
-        )
-        if new_cat == BucketCategory.OTHER and not llm_used:
-            continue
-        tx.category = new_cat
-        matched_bucket = bucket_map.get(new_cat) or bucket_map.get(BucketCategory.OTHER)
-        tx.bucket_id = matched_bucket.id if matched_bucket else None
-        tx.llm_categorized = llm_used
-        session.add(tx)
-        changed.append(tx)
-    session.flush()
-    return changed
 
 
 def split_transaction(

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { recategorizeOther, simulateIncoming, updateTransactionCategory } from "../api/trips";
+import { simulateIncoming } from "../api/trips";
 import type { BucketCategory, Transaction } from "../types";
 import { CategoryIcon } from "./Icon";
 
@@ -8,12 +8,6 @@ interface Props {
   tripId: number;
   recentTransactions: Transaction[];
   currency: string;
-}
-
-interface AutoCategorizedToast {
-  txId: number;
-  merchantName: string;
-  category: BucketCategory;
 }
 
 const CATEGORY_BG: Record<BucketCategory, string> = {
@@ -47,16 +41,8 @@ export default function LiveTransactionFeed({ tripId, recentTransactions, curren
   const [liveMode, setLiveMode] = useState(false);
   const [newTxId, setNewTxId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<AutoCategorizedToast | null>(null);
-  const [undoing, setUndoing] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const dismissToast = useCallback(() => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToast(null);
-  }, []);
 
   const fireIncoming = useCallback(async () => {
     if (loading) return;
@@ -67,46 +53,13 @@ export default function LiveTransactionFeed({ tripId, recentTransactions, curren
       setNewTxId(tx.id);
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = setTimeout(() => setNewTxId(null), 3000);
-
-      // If the transaction landed in "other", immediately try to recategorize it.
-      let finalTx = tx;
-      if (tx.category === "other") {
-        const fixed = await recategorizeOther(tripId).catch(() => []);
-        const match = fixed.find((t) => t.id === tx.id);
-        if (match) finalTx = match;
-      }
-
-      if (finalTx.llm_categorized) {
-        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-        setToast({
-          txId: finalTx.id,
-          merchantName: finalTx.merchant_name ?? finalTx.description ?? "Transaction",
-          category: finalTx.category,
-        });
-        toastTimerRef.current = setTimeout(dismissToast, 8000);
-      }
-
       await queryClient.invalidateQueries({ queryKey: ["trip", tripId, "dashboard"] });
     } catch {
       setError("Could not simulate payment.");
     } finally {
       setLoading(false);
     }
-  }, [loading, tripId, queryClient, dismissToast]);
-
-  const handleUndo = async () => {
-    if (!toast) return;
-    setUndoing(true);
-    try {
-      await updateTransactionCategory(tripId, toast.txId, "other");
-      await queryClient.invalidateQueries({ queryKey: ["trip", tripId, "dashboard"] });
-      dismissToast();
-    } catch {
-      setError("Could not revert category.");
-    } finally {
-      setUndoing(false);
-    }
-  };
+  }, [loading, tripId, queryClient]);
 
   useEffect(() => {
     if (liveMode) {
@@ -122,7 +75,6 @@ export default function LiveTransactionFeed({ tripId, recentTransactions, curren
   useEffect(() => {
     return () => {
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
   }, []);
@@ -175,40 +127,8 @@ export default function LiveTransactionFeed({ tripId, recentTransactions, curren
         </div>
       </div>
 
-      {/* LLM auto-categorization toast */}
-      {toast && (
-        <div className="flex items-center justify-between gap-3 rounded-lg bg-bunq-blue/10 border border-bunq-blue/30 px-3 py-2.5 text-sm">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-bunq-blue flex-shrink-0">✦</span>
-            <span className="text-white/80 truncate">
-              AI sorted{" "}
-              <span className="font-medium text-white">{toast.merchantName}</span>
-              {" "}into{" "}
-              <span className="capitalize font-semibold text-bunq-accent">{toast.category}</span>
-            </span>
-          </div>
-          <div className="flex items-center gap-2 flex-shrink-0">
-            <button
-              onClick={handleUndo}
-              disabled={undoing}
-              className="text-xs text-bunq-accent hover:text-white transition-colors disabled:opacity-50"
-            >
-              {undoing ? "Reverting…" : "Undo"}
-            </button>
-            <button
-              onClick={dismissToast}
-              className="text-white/30 hover:text-white/60 transition-colors text-base leading-none"
-              aria-label="Dismiss"
-            >
-              ×
-            </button>
-          </div>
-        </div>
-      )}
-
       {error && <div className="text-xs text-bunq-danger">{error}</div>}
 
-      {/* Transaction feed */}
       {recentTransactions.length === 0 ? (
         <div className="text-sm text-white/30 text-center py-4">
           No transactions yet — simulate an incoming payment above.
@@ -227,22 +147,12 @@ export default function LiveTransactionFeed({ tripId, recentTransactions, curren
                   isNew ? "bg-bunq-accent/10 ring-1 ring-bunq-accent/30" : "bg-transparent"
                 }`}
               >
-                <span
-                  className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center flex-shrink-0`}
-                >
+                <span className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center flex-shrink-0`}>
                   <CategoryIcon category={cat} className="h-4 w-4" />
                 </span>
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm text-white truncate flex items-center gap-1.5">
+                  <div className="text-sm text-white truncate">
                     {tx.merchant_name ?? tx.description ?? "Transaction"}
-                    {tx.llm_categorized && (
-                      <span
-                        title="Category inferred by AI"
-                        className="text-[9px] font-medium text-bunq-blue/70 border border-bunq-blue/30 rounded px-1 py-px flex-shrink-0"
-                      >
-                        AI
-                      </span>
-                    )}
                   </div>
                   <div className="text-[11px] text-white/40 capitalize flex gap-1.5">
                     <span>{tx.category}</span>
@@ -256,11 +166,7 @@ export default function LiveTransactionFeed({ tripId, recentTransactions, curren
                     )}
                   </div>
                 </div>
-                <div
-                  className={`text-sm font-semibold flex-shrink-0 ${
-                    isNeg ? "text-white" : "text-bunq-green"
-                  }`}
-                >
+                <div className={`text-sm font-semibold flex-shrink-0 ${isNeg ? "text-white" : "text-bunq-green"}`}>
                   {isNeg ? "" : "+"}
                   {Number(tx.amount).toFixed(2)} {currency}
                 </div>

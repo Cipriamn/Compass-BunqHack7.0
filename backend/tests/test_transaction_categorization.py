@@ -16,10 +16,8 @@ def test_categorize_returns_bucket_category():
     assert isinstance(result, BucketCategory)
 
 
-def test_categorize_tracked_returns_tuple():
-    category, used = categorization_service.categorize_tracked("Some merchant", None)
-    assert isinstance(category, BucketCategory)
-    assert isinstance(used, bool)
+def test_categorize_unknown_returns_other():
+    assert categorization_service.categorize("xkzqwerty unknown", None) == BucketCategory.OTHER
 
 
 def _setup_trip_with_buckets(session, budget: str = "1000.00") -> Trip:
