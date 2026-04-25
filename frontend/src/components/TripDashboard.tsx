@@ -87,8 +87,8 @@ export default function TripDashboard({ tripId }: Props) {
 
   const dashboard: Dashboard = data;
   const { trip, buckets } = dashboard;
-  const activeBuckets = buckets.filter((b) => Number(b.bucket.allocated) > 0);
-  const hasBuckets = activeBuckets.length > 0;
+  const activeBuckets = buckets;
+  const hasBuckets = buckets.length > 0;
 
   return (
     <div className="p-6 space-y-6">

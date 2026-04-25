@@ -214,12 +214,6 @@ function MessageBubble({ message }: { message: AgentMessage }) {
 }
 
 function BlueprintCard({ facts }: { facts: ExtractedFacts }) {
-  const priorities = [
-    facts.destination && { label: "Culinary Experiences", rank: 1 },
-    facts.total_budget && { label: "Budget Management", rank: 2 },
-    facts.spending_style && { label: `${capitalize(facts.spending_style ?? "")} Style`, rank: 3 },
-  ].filter(Boolean) as Array<{ label: string; rank: number }>;
-
   return (
     <div className="rounded-xl border border-bunq-accent/40 bg-bunq-soft p-4 space-y-3">
       <div className="font-bold text-white text-base">Trip Blueprint</div>
@@ -248,7 +242,7 @@ function BlueprintCard({ facts }: { facts: ExtractedFacts }) {
         )}
         {facts.total_budget && (
           <div>
-            <div className="text-white/40 uppercase tracking-wide mb-0.5">Budget Allocation</div>
+            <div className="text-white/40 uppercase tracking-wide mb-0.5">Budget</div>
             <div className="text-bunq-green font-bold text-sm flex items-center gap-1">
               <CreditCard className="h-3 w-3" aria-hidden /> {facts.total_budget} {facts.currency ?? "EUR"}
             </div>
@@ -262,32 +256,14 @@ function BlueprintCard({ facts }: { facts: ExtractedFacts }) {
             </div>
           </div>
         )}
+        {facts.spending_style && (
+          <div>
+            <div className="text-white/40 uppercase tracking-wide mb-0.5">Style</div>
+            <div className="text-white font-semibold capitalize">{facts.spending_style}</div>
+          </div>
+        )}
       </div>
-
-      {priorities.length > 0 && (
-        <div>
-          <div className="text-white/40 uppercase tracking-wide text-xs mb-1.5">
-            Priorities Ranked
-          </div>
-          <div className="space-y-1.5">
-            {priorities.map((p) => (
-              <div
-                key={p.rank}
-                className="flex items-center gap-2.5 bg-bunq-surface-high rounded-lg px-3 py-2 text-sm"
-              >
-                <span className="w-5 h-5 rounded bg-bunq-accent/20 text-bunq-accent text-xs font-bold flex items-center justify-center flex-shrink-0">
-                  {p.rank}
-                </span>
-                <span className="text-white">{p.label}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
 
-function capitalize(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
