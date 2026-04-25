@@ -296,26 +296,54 @@ class PlannerAgent:
                 "add_planned_expense",
                 transaction_tools.add_planned_expense(
                     trip.id,
-                    title=hint.get("note", "Planned expense")[:120],
+                    title=(hint.get("title") or hint.get("note") or "Planned expense")[:120],
                     amount=hint["amount"],
-                    category=_guess_category_from_hint(hint.get("note")),
+                    category=hint.get("category") or _guess_category_from_hint(hint.get("note")),
                     currency=hint.get("currency") or trip.currency,
+                    note=hint.get("note"),
                 ),
             )
             cl.set_item(checklist, cl.ITEM_PLANNED_EXPENSES, value=f"+{hint['amount']} {hint.get('currency') or trip.currency}")
 
-        if facts.paid_expense_hint and facts.paid_expense_hint.get("amount"):
-            hint = facts.paid_expense_hint
+        for hint in facts.paid_transaction_hints or []:
+            if not hint.get("amount"):
+                continue
+            amount = str(hint["amount"]).strip()
+            if not amount.startswith("-"):
+                amount = f"-{amount}"
             self._run(
                 actions,
-                "add_planned_expense",
-                transaction_tools.add_planned_expense(
+                "add_manual_transaction",
+                transaction_tools.add_manual_transaction(
                     trip.id,
-                    title=(hint.get("note") or "Already paid")[:120],
-                    amount=hint["amount"],
-                    category=_guess_category_from_hint(hint.get("note")),
+                    amount=amount,
+                    description=hint.get("title") or "Paid expense",
+                    merchant=hint.get("title"),
+                    category=hint.get("category") or _guess_category_from_hint(hint.get("note")),
                     currency=hint.get("currency") or trip.currency,
-                    is_paid=True,
+                ),
+            )
+            cl.set_item(
+                checklist,
+                cl.ITEM_PAID_EXPENSES,
+                value=f"{hint['amount']} {hint.get('currency') or trip.currency} (paid)",
+            )
+
+        if facts.paid_expense_hint and facts.paid_expense_hint.get("amount"):
+            hint = facts.paid_expense_hint
+            amount = str(hint["amount"]).strip()
+            if not amount.startswith("-"):
+                amount = f"-{amount}"
+            self._run(
+                actions,
+                "add_manual_transaction",
+                transaction_tools.add_manual_transaction(
+                    trip.id,
+                    amount=amount,
+                    description=(hint.get("title") or hint.get("note") or "Already paid")[:120],
+                    merchant=hint.get("title"),
+                    category=hint.get("category") or _guess_category_from_hint(hint.get("note")),
+                    currency=hint.get("currency") or trip.currency,
                 ),
             )
             cl.set_item(
@@ -327,7 +355,7 @@ class PlannerAgent:
         # buckets (``trip.total_budget`` is otherwise stale).
         session.refresh(trip)
         if trip.total_budget is not None and not trip.buckets:
-            result = budget_tools.build_buckets(trip.id)
+            result = budget_tools.build_buckets(trip.id, overrides=facts.bucket_allocations_hint)
             self._run(actions, "build_buckets", result)
             session.refresh(trip)
 

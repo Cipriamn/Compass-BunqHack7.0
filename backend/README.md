@@ -12,6 +12,17 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
+For image/receipt OCR, install the system `tesseract` binary locally.
+
+On macOS:
+
+```bash
+brew install tesseract
+```
+
+Without local Tesseract, text-based PDFs still parse, but screenshots
+and receipt images will not be OCR'd.
+
 Swagger UI: http://localhost:8000/docs
 
 ## Configuration

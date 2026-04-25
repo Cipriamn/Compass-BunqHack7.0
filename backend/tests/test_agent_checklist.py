@@ -112,6 +112,7 @@ def test_upload_hint_extracts_destination_and_dates(client, tmp_path):
     assert statuses["destination"] == "answered"
     assert statuses["dates"] == "answered"
 
+
 def test_pdf_upload_extracts_text_facts(client, tmp_path):
     import fitz
 
@@ -194,3 +195,114 @@ def test_budget_set_triggers_buckets_without_full_checklist(client):
     assert len(buckets) == 7
     # All start at zero — user allocates via agent or bucket editor.
     assert all(float(b["allocated"]) == 0 for b in buckets)
+
+
+def test_pdf_budget_notes_populate_bucket_overrides(client, tmp_path):
+    import fitz
+
+    trip_id = _new_trip(client)
+    fpath = tmp_path / "barcelona-itinerary-budget-notes.pdf"
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text(
+        (72, 72),
+        (
+            "Barcelona Getaway\n"
+            "May 10-15, 2026\n"
+            "Traveling with my partner.\n"
+            "Overall budget: 1800 EUR.\n"
+            "Balanced style.\n"
+            "Budget notes\n"
+            "Flights already booked: 420 EUR.\n"
+            "Hotel already booked: 650 EUR.\n"
+            "Expected food spend: 320 EUR.\n"
+            "Local transport: 110 EUR.\n"
+            "Activities and tickets: 180 EUR.\n"
+            "Shopping and extras: 70 EUR.\n"
+            "Emergency reserve: 50 EUR.\n"
+        ),
+    )
+    doc.save(fpath)
+    doc.close()
+
+    with fpath.open("rb") as fh:
+        resp = client.post(
+            f"/api/trips/{trip_id}/agent/chat",
+            data={"message": ""},
+            files={"files": ("barcelona-itinerary-budget-notes.pdf", fh, "application/pdf")},
+        )
+
+    assert resp.status_code == 200, resp.text
+    buckets = client.get(f"/api/trips/{trip_id}/buckets").json()
+    by_category = {bucket["category"]: float(bucket["allocated"]) for bucket in buckets}
+    assert by_category["transport"] == 420.0
+    assert by_category["accommodation"] == 650.0
+    assert by_category["food"] == 320.0
+    assert by_category["activities"] == 180.0
+    assert by_category["shopping"] == 70.0
+    assert by_category["emergency"] == 50.0
+    assert by_category["other"] == 0.0
+    expenses = client.get(f"/api/trips/{trip_id}/planned_expenses").json()
+    assert expenses == []
+    transactions = client.get(f"/api/trips/{trip_id}/transactions").json()
+    assert len(transactions) == 2
+    assert {tx["merchant_name"] for tx in transactions} == {"Flights", "Hotel"}
+    assert {tx["amount"] for tx in transactions} == {"-420.00", "-650.00"}
+
+
+def test_receipt_text_creates_paid_food_expense_with_title(client):
+    trip_id = _new_trip(client)
+
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={
+            "message": (
+                "EL RACO DE SANTS\n"
+                "Carrer de Sants, 112, 08028 Barcelona\n"
+                "TOTAL A PAGAR 82,17 €\n"
+                "VISA\n"
+            )
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    expenses = client.get(f"/api/trips/{trip_id}/planned_expenses").json()
+    assert expenses == []
+    transactions = client.get(f"/api/trips/{trip_id}/transactions").json()
+    assert len(transactions) == 1
+    assert transactions[0]["category"] == "food"
+    assert transactions[0]["merchant_name"] == "Receipt from El Raco De Sants"
+    assert transactions[0]["amount"] == "-82.17"
+
+
+def test_itinerary_with_activities_does_not_trigger_receipt_paid_expense(client, tmp_path):
+    import fitz
+
+    trip_id = _new_trip(client)
+    fpath = tmp_path / "itinerary-with-activities.pdf"
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text(
+        (72, 72),
+        (
+            "Barcelona Getaway\n"
+            "Overall budget: 1800 EUR.\n"
+            "Activities and tickets: 180 EUR.\n"
+            "Hotel already booked: 650 EUR.\n"
+        ),
+    )
+    doc.save(fpath)
+    doc.close()
+
+    with fpath.open("rb") as fh:
+        resp = client.post(
+            f"/api/trips/{trip_id}/agent/chat",
+            data={"message": ""},
+            files={"files": ("itinerary-with-activities.pdf", fh, "application/pdf")},
+        )
+
+    assert resp.status_code == 200, resp.text
+    expenses = client.get(f"/api/trips/{trip_id}/planned_expenses").json()
+    assert expenses == []

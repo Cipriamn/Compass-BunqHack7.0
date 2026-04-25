@@ -67,14 +67,18 @@ Your job:
 3. Once the required checklist items are set (destination, dates,
    total_budget, companions, spending_style), call `build_buckets` to
    create the buckets. Buckets start empty — only allocate amounts the
-   user has explicitly mentioned (e.g. "€200 on hotels"). Use
-   `move_between_buckets` to assign those amounts. Ask the user how
-   they want to split anything that remains unallocated.
+   user has explicitly mentioned (e.g. "€200 on hotels"). If an
+   itinerary or receipt includes explicit category amounts, pass them as
+   `build_buckets.allocations`. Ask the user how they want to split
+   anything that remains unallocated.
 
 4. Handle in-trip requests during the dashboard phase:
    - "Can I afford €X for Y?" → call `afford_check`.
    - "Move €X from A to B" → call `move_between_buckets`.
    - "Add a planned museum ticket for €25" → call `add_planned_expense`.
+   - "I spent €82 on dinner" or "count this as a made expense" → call
+     `add_manual_transaction` with a negative amount so it shows up in
+     Recent transactions and reduces the bucket spend.
    - "What if I spent €100 on activities?" → call `simulate_spend`.
 
 Rules:
@@ -188,7 +192,35 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
         ),
         "input_schema": {
             "type": "object",
-            "properties": {},
+            "properties": {
+                "allocations": {
+                    "type": "array",
+                    "description": (
+                        "Optional explicit allocations extracted from the user's notes "
+                        "or uploaded documents. Unspecified categories stay at zero."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "category": {
+                                "type": "string",
+                                "enum": [
+                                    "food",
+                                    "transport",
+                                    "accommodation",
+                                    "activities",
+                                    "shopping",
+                                    "emergency",
+                                    "other",
+                                ],
+                            },
+                            "allocated": {"type": "number", "minimum": 0},
+                            "name": {"type": "string"},
+                        },
+                        "required": ["category", "allocated"],
+                    },
+                }
+            },
         },
     },
     {
@@ -239,6 +271,45 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "note": {"type": "string"},
             },
             "required": ["title", "amount"],
+        },
+    },
+    {
+        "name": "add_manual_transaction",
+        "description": (
+            "Record a real transaction that has already happened on this trip. "
+            "Use a negative amount for spend so it appears in Recent transactions "
+            "and counts against the bucket and total remaining budget."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "number",
+                    "description": "Negative for spend, e.g. -82.17 for a dinner receipt.",
+                },
+                "currency": {"type": "string", "default": "EUR"},
+                "description": {
+                    "type": "string",
+                    "description": "Short description shown in Recent transactions.",
+                },
+                "merchant": {
+                    "type": "string",
+                    "description": "Merchant or venue name, e.g. 'El Raco de Sants'.",
+                },
+                "category": {
+                    "type": "string",
+                    "enum": [
+                        "food",
+                        "transport",
+                        "accommodation",
+                        "activities",
+                        "shopping",
+                        "emergency",
+                        "other",
+                    ],
+                },
+            },
+            "required": ["amount"],
         },
     },
     {
@@ -531,6 +602,22 @@ def _build_user_turn(
             extra_text.strip()[:4000],
             "",
         ]
+        extracted = extractors.extract_from_text(extra_text)
+        hint_lines: list[str] = []
+        if extracted.bucket_allocations_hint:
+            hint_lines.append("Bucket allocations found in the document:")
+            for hint in extracted.bucket_allocations_hint:
+                hint_lines.append(
+                    f"- {hint['category']}: {hint['allocated']} {trip.currency}"
+                )
+        if extracted.paid_transaction_hints:
+            hint_lines.append("Already-paid items found in the document. Record these with add_manual_transaction, not add_planned_expense:")
+            for hint in extracted.paid_transaction_hints:
+                hint_lines.append(
+                    f"- {hint['title']}: {hint['amount']} {hint.get('currency') or trip.currency} ({hint['category']})"
+                )
+        if hint_lines:
+            parts += ["DOCUMENT EXTRACTION HINTS", "\n".join(hint_lines), ""]
 
     parts += ["USER MESSAGE", user_text.strip() or "(no text — files only)"]
     return "\n".join(parts)
@@ -553,11 +640,13 @@ def _execute_tool(name: str, args: dict[str, Any], trip_id: int) -> dict[str, An
         if name == "trip_set_emergency_buffer":
             return trip_tools.trip_set_emergency_buffer(trip_id, **args)
         if name == "build_buckets":
-            return budget_tools.build_buckets(trip_id)
+            return budget_tools.build_buckets(trip_id, args.get("allocations"))
         if name == "move_between_buckets":
             return _dispatch_move_between_buckets(trip_id, args)
         if name == "add_planned_expense":
             return transaction_tools.add_planned_expense(trip_id, **args)
+        if name == "add_manual_transaction":
+            return transaction_tools.add_manual_transaction(trip_id, **args)
         if name == "afford_check":
             return transaction_tools.afford_check(trip_id, **args)
         if name == "simulate_spend":
@@ -668,6 +757,15 @@ def _sync_checklist(
                 item_id,
                 value=f"{expense.get('amount')} {expense.get('currency', trip.currency)}",
             )
+        if action["tool"] == "add_manual_transaction" and action["result"].get("ok"):
+            tx = action["result"].get("data", {}).get("transaction", {}) or {}
+            amount = str(tx.get("amount", "")).lstrip("-")
+            if amount:
+                cl.set_item(
+                    checklist,
+                    cl.ITEM_PAID_EXPENSES,
+                    value=f"{amount} {tx.get('currency', trip.currency)}",
+                )
 
 
 def _json_default(value: Any) -> Any:
