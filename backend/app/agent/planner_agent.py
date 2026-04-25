@@ -77,6 +77,7 @@ class PlannerAgent:
         *,
         extra_text: str = "",
         today: date | None = None,
+        image_paths: list | None = None,
     ) -> AgentTurn:
         combined = "\n\n".join(part for part in (user_text, extra_text) if part)
         checklist = agent_state.get_checklist(session, trip)

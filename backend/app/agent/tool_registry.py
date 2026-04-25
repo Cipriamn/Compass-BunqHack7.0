@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from ..tools import budget_tools, bunq_tools, transaction_tools, trip_tools
+from ..tools import budget_tools, bunq_tools, search_tools, transaction_tools, trip_tools
 
 
 @dataclass
@@ -47,6 +47,18 @@ _SPECS: list[ToolSpec] = [
     ToolSpec("bunq_recent_payments", "List recent bunq payments.", bunq_tools.bunq_recent_payments),
     ToolSpec("bunq_link_account", "Link a bunq account to the trip.", bunq_tools.bunq_link_account),
     ToolSpec("bunq_sync_trip_transactions", "Pull bunq payments into the trip.", bunq_tools.bunq_sync_trip_transactions),
+    # Web search + shopping advisor
+    ToolSpec("web_search", "Search the web for current travel information.", search_tools.web_search),
+    ToolSpec(
+        "find_better_options",
+        "Find cheaper or better alternatives for an item (clothes, transport, tours, etc.).",
+        search_tools.find_better_options,
+    ),
+    ToolSpec(
+        "record_preference",
+        "Record a user preference inferred from a purchase decision.",
+        trip_tools.record_preference,
+    ),
     # Sandbox-only demo helper
     ToolSpec(
         "bunq_sandbox_topup",

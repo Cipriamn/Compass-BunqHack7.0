@@ -54,6 +54,7 @@ def _isolate_env(monkeypatch, tmp_path, engine):
     monkeypatch.setenv("AGENT_PROVIDER", "rules")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "")
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
     # Tests must never hit the real bunq sandbox-user-person endpoint.
     monkeypatch.setenv("BUNQ_AUTO_PROVISION_SANDBOX", "false")
