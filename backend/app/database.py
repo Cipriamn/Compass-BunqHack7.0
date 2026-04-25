@@ -48,7 +48,29 @@ def init_db() -> None:
     """Create tables if missing. Safe to call on every startup."""
     from . import models  # noqa: F401 — register tables on the metadata
 
-    SQLModel.metadata.create_all(get_engine())
+    engine = get_engine()
+    SQLModel.metadata.create_all(engine)
+    if engine.dialect.name == "sqlite":
+        _migrate_sqlite_schema(engine)
+
+
+def _migrate_sqlite_schema(engine: Engine) -> None:
+    """Apply small additive SQLite migrations for local dev databases.
+
+    ``create_all`` creates missing tables, but it intentionally does not
+    alter existing tables. The hackathon app stores local state in SQLite,
+    so nullable columns added during development need a lightweight upgrade
+    path that keeps existing demo data intact.
+    """
+    with engine.begin() as conn:
+        _ensure_sqlite_column(conn, "agentsession", "trip_notes", "VARCHAR")
+        _ensure_sqlite_column(conn, "agentsession", "context_summary", "VARCHAR")
+
+
+def _ensure_sqlite_column(conn, table: str, column: str, column_type: str) -> None:
+    columns = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+    if columns and column not in columns:
+        conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}")
 
 
 def get_session() -> Generator[Session, None, None]:

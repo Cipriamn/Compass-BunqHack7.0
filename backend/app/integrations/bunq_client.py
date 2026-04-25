@@ -9,7 +9,8 @@ Endpoint references (from bunq.sdk.model.generated.endpoint):
     * ``MonetaryAccount.list()`` / ``MonetaryAccount.get(id)``
     * ``Payment.list(monetary_account_id, params=Pagination().url_params_count_only)``
 
-This adapter is read-only: no ``Payment.create``, no ``DraftPayment.create``.
+Payment creation stays outside this adapter, but it can provision disposable
+bunq Sandbox company users for demo transaction simulation.
 """
 
 from __future__ import annotations
@@ -17,11 +18,14 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
+
+import httpx
 
 from ..config import BunqEnvironment, Settings, get_settings
 
@@ -29,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 _IBAN_RE = re.compile(r"\b([A-Z]{2}\d{2})[A-Z0-9]{4,}([A-Z0-9]{4})\b")
 _API_KEY_RE = re.compile(r"\b(sandbox_|production_)[A-Za-z0-9]{8,}\b")
+_SANDBOX_USER_COMPANY_URL = "https://public-api.sandbox.bunq.com/v1/sandbox-user-company"
+_PROVISION_TIMEOUT_SECONDS = 15.0
 
 
 def redact_iban(iban: str | None) -> str | None:
@@ -76,6 +82,19 @@ class PaymentDTO:
     direction: str  # "incoming" | "outgoing" | "unknown"
 
 
+@dataclass(frozen=True)
+class SandboxBusinessDTO:
+    display_name: str
+    category: str
+    bunq_user_id: int | None
+    bunq_monetary_account_id: int | None
+    iban_masked: str | None
+    api_key: str | None
+    login_code: str | None
+    status: str
+    mode: str
+
+
 # ---------------------------------------------------------------------------
 # Errors
 # ---------------------------------------------------------------------------
@@ -104,6 +123,9 @@ class BunqClientProtocol(Protocol):
     def list_accounts(self) -> list[AccountDTO]: ...
     def get_account(self, account_id: int) -> AccountDTO: ...
     def list_payments(self, account_id: int, limit: int = 50) -> list[PaymentDTO]: ...
+    def create_sandbox_business(
+        self, display_name: str, category: str
+    ) -> SandboxBusinessDTO: ...
     def request_sandbox_topup(
         self, account_id: int, amount: Decimal = Decimal("500.00")
     ) -> dict[str, Any]: ...
@@ -266,6 +288,66 @@ class BunqRealClient:
             raise self._map_exc(exc) from exc
         return [self._payment_dto(p) for p in (response.value or [])]
 
+    def create_sandbox_business(
+        self, display_name: str, category: str
+    ) -> SandboxBusinessDTO:
+        """Provision a disposable bunq Sandbox company user.
+
+        The newly created company's API key is kept internal so later demo
+        flows can address it, while API responses expose only a masked value.
+        """
+        if self._settings.bunq_environment != BunqEnvironment.SANDBOX:
+            raise BunqIntegrationError(
+                "unsafe_environment",
+                "sandbox business creation is only available on the bunq Sandbox.",
+            )
+        self._ensure_session()
+        sdk = self._modules()
+        api_key, login_code, bunq_user_id = self._provision_sandbox_company_public()
+        with self._lock:
+            parent_context = sdk["BunqContext"].api_context()
+            account: AccountDTO | None = None
+            status = "created"
+
+            if api_key:
+                try:
+                    business_context = sdk["ApiContext"].create(
+                        sdk["ApiEnvironmentType"].SANDBOX,
+                        api_key,
+                        f"{self._settings.bunq_device_description} - {display_name}"[:80],
+                    )
+                    sdk["BunqContext"].load_api_context(business_context)
+                    account = self._first_or_create_business_account(display_name)
+                    status = "active" if account else "created_without_account"
+                except sdk["ApiException"] as exc:
+                    mapped = self._map_exc(exc)
+                    status = "created_without_account"
+                    logger.info(
+                        "bunq Sandbox business account setup skipped (%s): %s",
+                        mapped.code,
+                        mapped.message,
+                    )
+                except Exception as exc:
+                    status = "created_without_account"
+                    logger.info(
+                        "bunq Sandbox business account setup skipped (%s).",
+                        type(exc).__name__,
+                    )
+                finally:
+                    sdk["BunqContext"].load_api_context(parent_context)
+
+            return SandboxBusinessDTO(
+                display_name=display_name,
+                category=category,
+                bunq_user_id=bunq_user_id,
+                bunq_monetary_account_id=account.id if account else None,
+                iban_masked=account.iban_masked if account else None,
+                api_key=api_key,
+                login_code=login_code,
+                status=status,
+                mode=self.mode,
+            )
+
     # -- sugar daddy (Sandbox top-up) ------------------------------------
 
     def request_sandbox_topup(
@@ -393,6 +475,144 @@ class BunqRealClient:
             ),
             direction=direction,
         )
+
+    def _provision_sandbox_company_public(self) -> tuple[str, str | None, int | None]:
+        headers = {
+            "Cache-Control": "none",
+            "User-Agent": "trip-planner/0.1 (+sandbox-business-provision)",
+            "X-Bunq-Client-Request-Id": str(uuid.uuid4()),
+            "X-Bunq-Language": "en_US",
+            "X-Bunq-Region": "en_US",
+            "X-Bunq-Geolocation": "0 0 0 0 000",
+        }
+        try:
+            response = httpx.post(
+                _SANDBOX_USER_COMPANY_URL,
+                headers=headers,
+                timeout=_PROVISION_TIMEOUT_SECONDS,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except httpx.HTTPStatusError as exc:
+            raise BunqIntegrationError(
+                "upstream_error",
+                redact_text(exc.response.text) or "bunq sandbox company provisioning failed.",
+                {
+                    "response_code": exc.response.status_code,
+                    "exception": type(exc).__name__,
+                },
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise BunqIntegrationError(
+                "upstream_error",
+                f"network error while provisioning sandbox company ({type(exc).__name__}).",
+            ) from exc
+        except ValueError as exc:
+            raise BunqIntegrationError(
+                "bad_response",
+                "bunq sandbox company provisioning response was not JSON.",
+            ) from exc
+
+        api_key = self._find_nested_str(payload, "api_key")
+        if not api_key:
+            keys = sorted(
+                {
+                    key
+                    for entry in payload.get("Response") or []
+                    if isinstance(entry, dict)
+                    for key in entry
+                }
+            )
+            raise BunqIntegrationError(
+                "bad_response",
+                "bunq sandbox company provisioning response did not include an API key.",
+                {"response_keys": keys},
+            )
+        return (
+            api_key,
+            self._find_nested_str(payload, "login_code"),
+            self._find_nested_int(payload, "id"),
+        )
+
+    def _first_or_create_business_account(self, display_name: str) -> AccountDTO | None:
+        sdk = self._modules()
+        response = sdk["endpoint"].MonetaryAccountApiObject.list()
+        accounts = [self._account_dto(a) for a in (response.value or [])]
+        active_eur = [
+            a
+            for a in accounts
+            if a.currency == "EUR" and (a.status or "ACTIVE").upper() == "ACTIVE"
+        ]
+        if active_eur:
+            return active_eur[0]
+
+        create_response = sdk["endpoint"].MonetaryAccountBankApiObject.create(
+            currency="EUR",
+            description=display_name[:120],
+            display_name=display_name[:120],
+        )
+        account_id = int(getattr(create_response, "value", 0) or 0)
+        if account_id:
+            return self._account_dto(
+                sdk["endpoint"].MonetaryAccountBankApiObject.get(account_id).value
+            )
+        response = sdk["endpoint"].MonetaryAccountApiObject.list()
+        accounts = [self._account_dto(a) for a in (response.value or [])]
+        return accounts[0] if accounts else None
+
+    def _extract_value(self, obj: Any, attr: str) -> str | None:
+        if obj is None:
+            return None
+        if isinstance(obj, dict):
+            value = obj.get(attr)
+        else:
+            value = getattr(obj, attr, None)
+        return str(value) if value else None
+
+    def _extract_user_id(self, user: Any) -> int | None:
+        if user is None:
+            return None
+        candidates = [user]
+        for attr in ("UserCompany", "UserPerson", "UserCompanyApiObject", "UserPersonApiObject"):
+            inner = getattr(user, attr, None)
+            if inner is not None:
+                candidates.append(inner)
+        for candidate in candidates:
+            raw = getattr(candidate, "id_", None) or getattr(candidate, "id", None)
+            if raw is not None:
+                try:
+                    return int(raw)
+                except (TypeError, ValueError):
+                    return None
+        return None
+
+    def _find_nested_str(self, payload: Any, key: str) -> str | None:
+        value = self._find_nested_value(payload, key)
+        return str(value) if value else None
+
+    def _find_nested_int(self, payload: Any, key: str) -> int | None:
+        value = self._find_nested_value(payload, key)
+        if value is None:
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _find_nested_value(self, payload: Any, key: str) -> Any:
+        if isinstance(payload, dict):
+            if key in payload:
+                return payload[key]
+            for value in payload.values():
+                found = self._find_nested_value(value, key)
+                if found is not None:
+                    return found
+        if isinstance(payload, list):
+            for value in payload:
+                found = self._find_nested_value(value, key)
+                if found is not None:
+                    return found
+        return None
 
     def _map_exc(self, exc: Exception) -> BunqIntegrationError:
         sdk = self._modules()

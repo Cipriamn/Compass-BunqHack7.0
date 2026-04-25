@@ -1,7 +1,7 @@
-"""bunq read-only tools.
+"""bunq tools.
 
 These wrap :mod:`integrations.bunq_client`. All results are redacted
-(IBANs masked) and no tool here mutates bunq state.
+(IBANs and API keys masked). Mutating helpers are Sandbox-only.
 """
 
 from __future__ import annotations
@@ -13,8 +13,9 @@ from typing import Any
 
 from ..integrations import BunqClientProtocol, get_bunq_client
 from ..integrations.bunq_client import BunqIntegrationError
-from ..schemas import TransactionRead
-from ..services import transaction_service, trip_service
+from ..models import BucketCategory
+from ..schemas import SandboxBusinessRead, TransactionRead
+from ..services import sandbox_business_service, transaction_service, trip_service
 from ._common import err, ok, open_session, require_trip, to_decimal
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,10 @@ def _payment_dict(payment: Any) -> dict[str, Any]:
     data["occurred_at"] = data["occurred_at"].isoformat()
     data["amount"] = f"{Decimal(str(data['amount'])):.2f}"
     return data
+
+
+def _business_dict(business: Any) -> dict[str, Any]:
+    return SandboxBusinessRead.model_validate(business).model_dump(mode="json")
 
 
 def bunq_health() -> dict[str, Any]:
@@ -120,6 +125,59 @@ def bunq_sandbox_topup(account_id: int, amount: float | str = 500.0) -> dict[str
         result.get("amount"),
     )
     return ok(result)
+
+
+def bunq_create_sandbox_businesses(
+    count: int = 12,
+    categories: list[str] | None = None,
+    seed: int | None = None,
+    persist: bool = True,
+) -> dict[str, Any]:
+    """Create disposable bunq Sandbox company users for demo merchants."""
+    try:
+        parsed_categories = (
+            [BucketCategory(category) for category in categories]
+            if categories is not None
+            else None
+        )
+    except ValueError as exc:
+        return err("validation_error", f"unknown bucket category: {exc}")
+
+    with open_session() as session:
+        try:
+            businesses = sandbox_business_service.create_sandbox_businesses(
+                session,
+                _client(),
+                count=int(count),
+                categories=parsed_categories,
+                seed=seed,
+                persist=bool(persist),
+            )
+        except BunqIntegrationError as exc:
+            return err(exc.code, exc.message, exc.details)
+        return ok(
+            {
+                "created": len(businesses),
+                "businesses": [_business_dict(b) for b in businesses],
+            }
+        )
+
+
+def bunq_list_sandbox_businesses(category: str | None = None) -> dict[str, Any]:
+    """List locally known sandbox business identities without raw API keys."""
+    try:
+        parsed_category = BucketCategory(category) if category else None
+    except ValueError as exc:
+        return err("validation_error", f"unknown bucket category: {exc}")
+    with open_session() as session:
+        businesses = sandbox_business_service.list_sandbox_businesses(
+            session, parsed_category
+        )
+        return ok(
+            {
+                "businesses": [_business_dict(b) for b in businesses],
+            }
+        )
 
 
 def bunq_sync_trip_transactions(trip_id: int, limit: int = 50) -> dict[str, Any]:
