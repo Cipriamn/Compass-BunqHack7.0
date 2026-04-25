@@ -1,10 +1,14 @@
 """Transaction categorisation via Claude Haiku.
 
-Claude is the sole categorisation engine — no keyword lists, no language
-assumptions. Falls back to OTHER only when Anthropic credentials are absent.
+Claude is the sole categorisation engine.  It returns both a category and a
+confidence flag.  When confident it assigns the specific category (toast shown
+in UI).  When uncertain it returns OTHER so the transaction lands in the
+Other/Misc envelope without a spurious notification.
 """
 
 from __future__ import annotations
+
+import json
 
 from ..models import BucketCategory
 
@@ -12,24 +16,34 @@ _VALID_CATEGORIES = {c.value for c in BucketCategory}
 
 _PROMPT = """\
 You are classifying a bank transaction for a travel budget app.
-Choose the single best category from this list:
 
+Categories:
   food          — restaurants, cafes, bars, grocery stores, supermarkets, food delivery, bakeries
   transport     — flights, trains, buses, metro, taxis, ride-hailing, bike rental, parking, ferries
   accommodation — hotels, hostels, Airbnb, short-term rentals
   activities    — museums, tours, tickets, concerts, theme parks, sports, excursions, shows
   shopping      — clothing, electronics, sports gear, souvenirs, department stores, markets
   emergency     — pharmacies, hospitals, clinics, doctors, dentists
-  other         — only if none of the above fits at all
+  other         — anything you cannot classify with reasonable confidence
 
 Merchant: {merchant}
 Description: {description}
 
-Reply with one lowercase word. No explanation."""
+Reply with JSON only, no explanation:
+{{"category": "<one of the categories above>", "confident": <true or false>}}
+
+Set confident=true only when you are reasonably sure. When in doubt use \
+category "other" and confident=false."""
 
 
-def _call_claude(description: str | None, merchant: str | None) -> BucketCategory | None:
-    """Call Claude Haiku to categorise. Returns None on any failure."""
+def _call_claude(
+    description: str | None,
+    merchant: str | None,
+) -> tuple[BucketCategory, bool] | None:
+    """Ask Claude Haiku to classify the transaction.
+
+    Returns (category, confident) or None on failure / missing credentials.
+    """
     try:
         import anthropic
         from ..config import get_settings
@@ -39,7 +53,7 @@ def _call_claude(description: str | None, merchant: str | None) -> BucketCategor
         client = anthropic.Anthropic(api_key=settings.anthropic_api_key_value)
         message = client.messages.create(
             model="claude-haiku-4-5",
-            max_tokens=10,
+            max_tokens=40,
             messages=[{
                 "role": "user",
                 "content": _PROMPT.format(
@@ -48,10 +62,18 @@ def _call_claude(description: str | None, merchant: str | None) -> BucketCategor
                 ),
             }],
         )
-        raw = message.content[0].text.strip().lower()
-        if raw in _VALID_CATEGORIES:
-            return BucketCategory(raw)
-        return None
+        raw = message.content[0].text.strip()
+        # Strip markdown code fences if present
+        if raw.startswith("```"):
+            raw = raw.split("```")[1]
+            if raw.startswith("json"):
+                raw = raw[4:]
+        parsed = json.loads(raw)
+        category_str = str(parsed.get("category", "other")).strip().lower()
+        confident = bool(parsed.get("confident", False))
+        if category_str not in _VALID_CATEGORIES:
+            return BucketCategory.OTHER, False
+        return BucketCategory(category_str), confident
     except Exception:
         return None
 
@@ -60,21 +82,26 @@ def categorize(
     description: str | None,
     merchant: str | None = None,
 ) -> BucketCategory:
-    """Categorise a transaction. Claude decides; OTHER is the last resort."""
+    """Return a category. Claude decides; OTHER is the last resort."""
     result = _call_claude(description, merchant)
-    return result if result is not None else BucketCategory.OTHER
+    return result[0] if result is not None else BucketCategory.OTHER
 
 
 def categorize_tracked(
     description: str | None,
     merchant: str | None = None,
 ) -> tuple[BucketCategory, bool]:
-    """Return (category, claude_was_used).
+    """Return (category, show_toast).
 
-    claude_was_used is True whenever Claude ran and returned a valid category.
-    False means credentials were missing or the call failed — category will be OTHER.
+    show_toast is True only when Claude was confident about a specific
+    (non-other) category — this is what drives the llm_categorized flag
+    and the UI notification.  When Claude is uncertain the transaction
+    lands in OTHER with show_toast=False.
     """
     result = _call_claude(description, merchant)
-    if result is not None:
-        return result, True
-    return BucketCategory.OTHER, False
+    if result is None:
+        return BucketCategory.OTHER, False
+    category, confident = result
+    # Only surface the toast when Claude is confident AND picked something useful.
+    show_toast = confident and category != BucketCategory.OTHER
+    return category, show_toast

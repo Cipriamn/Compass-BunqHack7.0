@@ -93,7 +93,7 @@ def test_build_buckets_tool_creates_named_buckets(db_session: Session):
 
     assert result["ok"] is True
     buckets = result["data"]["buckets"]
-    assert len(buckets) == 5
+    assert len(buckets) >= 5  # Other/misc bucket always appended
     by_name = {b["name"]: b for b in buckets}
     assert Decimal(by_name["Flights to Tokyo"]["allocated"]) == Decimal("600.00")
     assert by_name["Flights to Tokyo"]["category"] == "transport"
@@ -154,7 +154,7 @@ def test_build_buckets_tool_rebuilds_replacing_previous(db_session: Session):
 
     assert result["ok"] is True
     names = {b["name"] for b in result["data"]["buckets"]}
-    assert names == {"Flights", "Hotels"}
+    assert {"Flights", "Hotels"}.issubset(names)
     assert "Old bucket" not in names
 
 
@@ -323,9 +323,9 @@ def test_anthropic_agent_creates_custom_named_buckets(db_session: Session):
     with S2(get_engine()) as s:
         buckets = s.exec(select(Bucket).where(Bucket.trip_id == trip.id)).all()
     by_name = {b.name: b for b in buckets}
-    assert set(by_name.keys()) == {
-        "Flights to Tokyo", "Airbnb Shibuya", "Ramen & sushi", "Emergency buffer"
-    }
+    assert {"Flights to Tokyo", "Airbnb Shibuya", "Ramen & sushi", "Emergency buffer"}.issubset(
+        set(by_name.keys())
+    )
     assert by_name["Flights to Tokyo"].allocated == Decimal("600.00")
     assert by_name["Flights to Tokyo"].category == BucketCategory.TRANSPORT
     assert by_name["Ramen & sushi"].category == BucketCategory.FOOD

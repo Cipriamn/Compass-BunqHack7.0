@@ -138,6 +138,12 @@ def build_buckets_for_trip(
             prev_name, prev_alloc, count = merged[category]
             merged[category] = (prev_name, _round(prev_alloc + allocated), count + 1)
 
+    # Always guarantee an Other/Misc bucket so unclassified transactions
+    # are tracked in the envelopes rather than silently dropped.
+    if BucketCategory.OTHER not in merged:
+        merged[BucketCategory.OTHER] = (CATEGORY_LABELS[BucketCategory.OTHER], Decimal("0.00"), 1)
+        order.append(BucketCategory.OTHER)
+
     created: list[Bucket] = []
     for idx, category in enumerate(order):
         raw_name, allocated, count = merged[category]
