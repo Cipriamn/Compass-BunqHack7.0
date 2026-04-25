@@ -254,7 +254,7 @@ so they survive container restarts.
 ## Tests
 
 ```bash
-cd backend && pytest              # 111 tests, all offline
+cd backend && pytest              # 174 tests, all offline
 cd ../frontend && npm run build   # type-check + bundle
 ```
 
