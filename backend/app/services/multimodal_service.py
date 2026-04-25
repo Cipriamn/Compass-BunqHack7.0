@@ -36,6 +36,12 @@ _TESSERACT_CANDIDATES = [
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"}
 PDF_MIMES = {"application/pdf"}
 TEXT_MIMES = {"text/plain", "text/csv", "application/json"}
+AUDIO_MIMES = {
+    "audio/mpeg", "audio/mp3", "audio/mp4", "audio/wav", "audio/wave",
+    "audio/webm", "audio/ogg", "audio/flac", "audio/x-flac",
+    "audio/m4a", "audio/aac", "audio/opus", "audio/x-wav",
+}
+AUDIO_SUFFIXES = {".mp3", ".wav", ".ogg", ".webm", ".flac", ".m4a", ".aac", ".opus"}
 
 
 @dataclass
@@ -63,6 +69,8 @@ def extract(path: Path, *, mime: str | None, original_filename: str) -> Extracte
             text_chunks.append(_read_pdf(path))
         elif mime_lower in IMAGE_MIMES or suffix in {".png", ".jpg", ".jpeg", ".webp"}:
             text_chunks.append(_read_image(path))
+        elif mime_lower in AUDIO_MIMES or suffix in AUDIO_SUFFIXES:
+            text_chunks.append(_transcribe_audio(path))
         else:
             logger.debug("Unknown mime %s for %s — filename-only.", mime, original_filename)
     except Exception as exc:  # pragma: no cover — extraction is best-effort
@@ -198,8 +206,34 @@ def _ocr_image(img) -> str:
     return text.strip()
 
 
+def _transcribe_audio(path: Path) -> str:
+    try:
+        from openai import OpenAI
+    except ImportError:
+        logger.warning("openai package not installed; cannot transcribe audio")
+        return ""
+
+    from ..config import get_settings
+    api_key = get_settings().openai_api_key_value()
+    if not api_key:
+        logger.warning("OPENAI_API_KEY not set; skipping audio transcription")
+        return ""
+
+    try:
+        client = OpenAI(api_key=api_key)
+        with open(path, "rb") as f:
+            response = client.audio.transcriptions.create(model="whisper-1", file=f)
+        logger.info("Whisper transcribed %s (%d chars)", path.name, len(response.text))
+        return response.text
+    except Exception as exc:
+        logger.warning("Whisper transcription failed for %s: %s", path.name, exc)
+        return ""
+
+
 def _guess_kind(filename: str, text: str) -> str:
     name = filename.lower()
+    if any(name.endswith(ext) for ext in AUDIO_SUFFIXES):
+        return "voice_note"
     if any(kw in name for kw in ("flight", "boarding", "airline", "klm", "ryanair")):
         return "flight"
     if any(kw in name for kw in ("hotel", "booking", "airbnb", "hostel")):

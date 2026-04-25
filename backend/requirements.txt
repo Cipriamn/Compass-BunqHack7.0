@@ -13,3 +13,6 @@ pytesseract>=0.3.10,<1
 # Optional LLM provider. The app still runs end-to-end without it — the
 # rule-based agent is the default and covers the demo flow.
 anthropic>=0.45,<1.0
+# OpenAI SDK — used for Whisper audio transcription (voice messages).
+# Also available as an agent provider via AGENT_PROVIDER=openai.
+openai>=1.0
