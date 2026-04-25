@@ -70,8 +70,20 @@ Your job:
    specific trip — do NOT default to a fixed set of seven. Name them
    concretely ("Flights", "Airbnb", "Restaurants", "Day trips",
    "Emergency buffer"). Use the user's destination and style as context.
-   Set `allocated` to 0 for anything the user hasn't mentioned; ask
-   about unallocated amounts after building.
+   Set `allocated` to 0 for anything the user hasn't mentioned.
+
+   **Unallocated money** — any total_budget that hasn't been assigned to
+   a bucket sits in an "unallocated" pool. It is the user's flexible
+   buffer: the dashboard's `unallocated` field surfaces it, and
+   `afford_check` returns it so you know how much slack the user has
+   beyond the strict bucket totals. After `build_buckets`, if the
+   unallocated pool is non-zero, ask the user how they want to assign
+   it — propose a split based on destination + spending_style, and
+   apply it via `set_bucket_allocation` once they agree. When a bucket
+   is tight, you can also recommend pulling from the unallocated pool
+   (call `set_bucket_allocation` to top the bucket up by that amount —
+   `move_between_buckets` cannot draw from unallocated money because
+   unallocated is not a bucket).
 
 4. When the user asks something that requires current real-world knowledge
    (visa requirements, travel advisories, local costs, weather, attraction
@@ -354,7 +366,8 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
         "description": (
             "Check whether a hypothetical spend fits the remaining bucket + "
             "total budget. Non-mutating. Returns can_afford, bucket_remaining_after, "
-            "total_remaining_after, projected daily safe-spend."
+            "total_remaining_after, and the trip's current unallocated pool "
+            "(budget not yet assigned to any bucket — a buffer that can be redirected)."
         ),
         "input_schema": {
             "type": "object",

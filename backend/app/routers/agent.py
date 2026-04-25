@@ -91,11 +91,11 @@ def _generate_suggestions(trip: Trip, dashboard: TripDashboard) -> list[str]:
             f"I've overspent on {ob.bucket.name} by {currency} {abs(ob.remaining):.0f} — how should I compensate?"
         )
 
-    # Daily safe spend → afford-check suggestion
-    if dashboard.daily_safe_spend and dashboard.daily_safe_spend > 0:
-        dinner = (dashboard.daily_safe_spend * Decimal("0.55")).quantize(Decimal("1"))
-        if dinner > 5:
-            suggestions.append(f"Can I afford a {currency} {dinner} dinner tonight?")
+    # Unallocated money → suggest assigning it to a bucket
+    if dashboard.unallocated and dashboard.unallocated > Decimal("1"):
+        suggestions.append(
+            f"I have {currency} {int(dashboard.unallocated)} unallocated — where should I put it?"
+        )
 
     # Days + remaining budget pacing
     if dashboard.days_left and dashboard.days_left > 0 and dashboard.total_remaining > 0:
@@ -122,7 +122,7 @@ def _generate_suggestions(trip: Trip, dashboard: TripDashboard) -> list[str]:
     if len(suggestions) < 3:
         suggestions.append("Add a planned expense for tomorrow.")
 
-    return suggestions[:4]
+    return suggestions[:3]
 
 router = APIRouter(prefix="/api/trips/{trip_id}/agent", tags=["agent"])
 

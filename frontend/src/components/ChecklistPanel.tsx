@@ -1,4 +1,5 @@
-import { CheckCircle2, MinusCircle, Circle } from "lucide-react";
+import { useState } from "react";
+import { CheckCircle2, ChevronDown, MinusCircle, Circle } from "lucide-react";
 import type { Checklist, ChecklistItem } from "../types";
 
 interface Props {
@@ -11,16 +12,18 @@ const DEFAULT_VALUES: Record<string, string[]> = {
   companions: ["1"],
 };
 
-// Vivid RGB palette — cycles per answered item position
+// RGB palette — cycles per answered item position. Dialed back from full
+// neon: lower bg/border alphas + slightly desaturated text colors so the
+// pills read as accented rather than glowing.
 const PALETTE = [
-  { color: "#CCFF00", bg: "rgba(204,255,0,0.18)",   border: "rgba(204,255,0,0.55)"   }, // acid green
-  { color: "#FF2DF7", bg: "rgba(255,45,247,0.18)",  border: "rgba(255,45,247,0.55)"  }, // neon magenta
-  { color: "#00D4FF", bg: "rgba(0,212,255,0.18)",   border: "rgba(0,212,255,0.55)"   }, // electric cyan
-  { color: "#FFE600", bg: "rgba(255,230,0,0.18)",   border: "rgba(255,230,0,0.55)"   }, // vivid yellow
-  { color: "#BF5FFF", bg: "rgba(191,95,255,0.18)",  border: "rgba(191,95,255,0.55)"  }, // neon violet
-  { color: "#00FFA3", bg: "rgba(0,255,163,0.18)",   border: "rgba(0,255,163,0.55)"   }, // neon mint
-  { color: "#FF6B00", bg: "rgba(255,107,0,0.18)",   border: "rgba(255,107,0,0.55)"   }, // neon orange
-  { color: "#FF2D6B", bg: "rgba(255,45,107,0.18)",  border: "rgba(255,45,107,0.55)"  }, // hot red-pink
+  { color: "#B8E342", bg: "rgba(204,255,0,0.10)",   border: "rgba(204,255,0,0.32)"   }, // acid green
+  { color: "#E16ACF", bg: "rgba(255,45,247,0.10)",  border: "rgba(255,45,247,0.32)"  }, // magenta
+  { color: "#5BC2E0", bg: "rgba(0,212,255,0.10)",   border: "rgba(0,212,255,0.32)"   }, // cyan
+  { color: "#E6CF3D", bg: "rgba(255,230,0,0.10)",   border: "rgba(255,230,0,0.32)"   }, // yellow
+  { color: "#B481E1", bg: "rgba(191,95,255,0.10)",  border: "rgba(191,95,255,0.32)"  }, // violet
+  { color: "#5DD9A6", bg: "rgba(0,255,163,0.10)",   border: "rgba(0,255,163,0.32)"   }, // mint
+  { color: "#E08B43", bg: "rgba(255,107,0,0.10)",   border: "rgba(255,107,0,0.32)"   }, // orange
+  { color: "#E06381", bg: "rgba(255,45,107,0.10)",  border: "rgba(255,45,107,0.32)"  }, // red-pink
 ];
 
 function isAutoDefault(item: ChecklistItem): boolean {
@@ -30,6 +33,7 @@ function isAutoDefault(item: ChecklistItem): boolean {
 }
 
 export default function ChecklistPanel({ checklist }: Props) {
+  const [expanded, setExpanded] = useState(false);
   const answered = checklist.items.filter((i) => i.status === "answered").length;
   const total = checklist.items.length || 0;
   const pct = total > 0 ? Math.round((answered / total) * 100) : 0;
@@ -40,9 +44,21 @@ export default function ChecklistPanel({ checklist }: Props) {
 
   return (
     <div className="px-6 pt-4 pb-2">
-      <div className="flex items-center justify-between mb-2.5">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        aria-controls="planning-checklist-items"
+        className="w-full flex items-center justify-between mb-2.5 group"
+      >
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-semibold tracking-widest text-white/40 uppercase">
+          <ChevronDown
+            className={`h-3 w-3 text-white/40 transition-transform group-hover:text-white/70 ${
+              expanded ? "rotate-180" : ""
+            }`}
+            aria-hidden
+          />
+          <span className="text-[11px] font-semibold tracking-widest text-white/40 uppercase group-hover:text-white/60 transition-colors">
             Planning checklist
           </span>
           <span className="text-[11px] text-white/30">
@@ -70,8 +86,9 @@ export default function ChecklistPanel({ checklist }: Props) {
             ) : null}
           </div>
         </div>
-      </div>
-      <ul className="flex flex-wrap gap-1.5">
+      </button>
+      {expanded && (
+      <ul id="planning-checklist-items" className="flex flex-wrap gap-1.5">
         {checklist.items.map((item) => {
           const auto = item.status === "answered" && isAutoDefault(item);
           const isDone = item.status === "answered";
@@ -118,6 +135,7 @@ export default function ChecklistPanel({ checklist }: Props) {
           );
         })}
       </ul>
+      )}
     </div>
   );
 }

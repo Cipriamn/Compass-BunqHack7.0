@@ -1,4 +1,5 @@
-import { DragEvent, useRef, useState } from "react";
+import { useRef } from "react";
+import { Paperclip } from "lucide-react";
 
 interface Props {
   onFiles: (files: File[]) => void;
@@ -6,7 +7,6 @@ interface Props {
 }
 
 export default function UploadDropzone({ onFiles, disabled }: Props) {
-  const [hover, setHover] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handle = (files: FileList | null) => {
@@ -15,37 +15,29 @@ export default function UploadDropzone({ onFiles, disabled }: Props) {
     if (arr.length) onFiles(arr);
   };
 
-  const onDrop = (e: DragEvent<HTMLLabelElement>) => {
-    e.preventDefault();
-    setHover(false);
-    if (disabled) return;
-    handle(e.dataTransfer.files);
-  };
-
   return (
-    <label
-      htmlFor="agent-upload"
-      onDragOver={(e) => {
-        e.preventDefault();
-        if (!disabled) setHover(true);
-      }}
-      onDragLeave={() => setHover(false)}
-      onDrop={onDrop}
-      className={`block cursor-pointer rounded-xl border-2 border-dashed px-4 py-3 text-xs text-center transition ${
-        hover
-          ? "border-bunq bg-bunq/5"
-          : "border-bunq-soft text-bunq/60 hover:border-bunq/40"
-      } ${disabled ? "opacity-50 pointer-events-none" : ""}`}
-    >
-      Drop a screenshot, invoice, or PDF — or click to browse.
+    <>
+      <button
+        type="button"
+        title="Attach screenshot, invoice, or PDF"
+        aria-label="Attach file"
+        onClick={() => inputRef.current?.click()}
+        disabled={disabled}
+        className="flex items-center justify-center w-10 h-10 rounded-xl border bg-white/[0.06] border-white/10 text-white/70 backdrop-blur-sm transition-colors hover:text-white hover:border-white/25 hover:bg-white/[0.1] disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        <Paperclip className="h-4 w-4" aria-hidden />
+      </button>
       <input
         id="agent-upload"
         ref={inputRef}
         type="file"
         multiple
         className="hidden"
-        onChange={(e) => handle(e.target.files)}
+        onChange={(e) => {
+          handle(e.target.files);
+          e.target.value = "";
+        }}
       />
-    </label>
+    </>
   );
 }

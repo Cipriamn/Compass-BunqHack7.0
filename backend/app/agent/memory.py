@@ -107,6 +107,13 @@ class TripBrief:
                     f"  - {b.name} ({b.category}): {b.allocated:.2f} {b.currency}"
                     f" ({pct}%) — spent {b.spent:.2f}, remaining {b.remaining:.2f}"
                 )
+            if self.total_budget is not None:
+                unallocated = self.total_budget - self.total_allocated
+                if unallocated > 0:
+                    lines.append(
+                        f"  - **Unallocated:** {unallocated:.2f} {self.currency} "
+                        "(budget not yet assigned to any bucket — flexible buffer)"
+                    )
         if self.trip_notes:
             lines.append(f"\n**Agent notes:**\n{self.trip_notes}")
         return "\n".join(lines)

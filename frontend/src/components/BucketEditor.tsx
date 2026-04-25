@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { ChevronDown } from "lucide-react";
 import { updateBucket } from "../api/trips";
 import type { BucketCategory, BucketSummary } from "../types";
 import { CategoryIcon } from "./Icon";
@@ -13,9 +14,9 @@ interface Props {
 }
 
 const CATEGORY_COLOR: Record<BucketCategory, string> = {
-  food: "#AAFF00",
+  food: "#FFBB00",
   transport: "#438FFF",
-  accommodation: "#40BF4A",
+  accommodation: "#EC4899",
   activities: "#438FFF",
   shopping: "#9D50BB",
   emergency: "#FF3B30",
@@ -23,9 +24,9 @@ const CATEGORY_COLOR: Record<BucketCategory, string> = {
 };
 
 const CATEGORY_BG: Record<BucketCategory, string> = {
-  food: "bg-bunq-accent/20",
+  food: "bg-bunq-amber/20",
   transport: "bg-bunq-blue/20",
-  accommodation: "bg-bunq-green/20",
+  accommodation: "bg-pink-500/20",
   activities: "bg-bunq-blue/20",
   shopping: "bg-bunq-purple/20",
   emergency: "bg-bunq-danger/20",
@@ -75,6 +76,7 @@ function redistribute(
 export default function BucketEditor({ tripId, buckets, currency, totalBudget, totalSpent = 0 }: Props) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const budget = totalBudget > 0
@@ -130,10 +132,38 @@ export default function BucketEditor({ tripId, buckets, currency, totalBudget, t
 
   return (
     <div className="space-y-4">
-      <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase">
-        Budget Allocation
-      </div>
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        aria-controls="budget-allocation-body"
+        className="w-full flex items-center justify-between group"
+      >
+        <div className="flex items-center gap-2">
+          <ChevronDown
+            className={`h-3 w-3 text-white/40 transition-transform group-hover:text-white/70 ${
+              expanded ? "rotate-180" : ""
+            }`}
+            aria-hidden
+          />
+          <span className="text-[11px] font-semibold tracking-widest text-white/40 uppercase group-hover:text-white/60 transition-colors">
+            Budget Allocation
+          </span>
+          {budget > 0 && (
+            <span className="text-[11px] text-white/30">
+              {currencySymbol}{totalAllocated.toFixed(0)}/{currencySymbol}{budget.toFixed(0)}
+            </span>
+          )}
+        </div>
+        {overBudget && (
+          <span className="text-[11px] text-bunq-danger font-semibold">
+            {currencySymbol}{Math.abs(budget - totalAllocated).toFixed(0)} over
+          </span>
+        )}
+      </button>
 
+      {expanded && (
+      <div id="budget-allocation-body" className="space-y-4">
       {/* Total budget hero */}
       <div className="card bg-gradient-to-r from-bunq-soft to-bunq-surface-high">
         <div className="text-[11px] text-white/40 uppercase tracking-wide mb-1">Remaining to spend</div>
@@ -230,6 +260,8 @@ export default function BucketEditor({ tripId, buckets, currency, totalBudget, t
           Drag a slider to reallocate · other buckets adjust proportionally
         </div>
       </div>
+      </div>
+      )}
     </div>
   );
 }

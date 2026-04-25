@@ -114,10 +114,11 @@
     opacity: 0.6;
   }
 
-  /* Bubble for user messages (right-aligned). */
+  /* Bubble for user messages (right-aligned). Light purple liquid-glass to
+     match bunq-purple alert/accent cards. */
   .glass-bubble-user {
-    background: rgba(170, 255, 0, 0.08);
-    border: 1px solid rgba(170, 255, 0, 0.18);
+    background: rgba(157, 80, 187, 0.10);
+    border: 1px solid rgba(157, 80, 187, 0.30);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
     box-shadow: 0 4px 20px -8px rgba(0, 0, 0, 0.4);
@@ -160,6 +161,28 @@
     box-shadow:
       0 1px 0 0 rgba(255, 255, 255, 0.04) inset,
       8px 0 30px -16px rgba(0, 0, 0, 0.6);
+  }
+
+  /* Themed scrollbar — used on long scrolling panels (e.g. live transaction
+     feed) so the bar matches the dark glassy palette instead of the OS
+     default. Both Firefox (scrollbar-*) and WebKit (::-webkit-scrollbar). */
+  .scroll-themed {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  }
+  .scroll-themed::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scroll-themed::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scroll-themed::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.18);
+    border-radius: 9999px;
+  }
+  .scroll-themed::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(255, 255, 255, 0.35);
   }
 
   /* Sidebar → main divider: gradient hairline + soft falloff. */

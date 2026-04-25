@@ -11,9 +11,9 @@ interface Props {
 }
 
 const CATEGORY_COLOR: Record<BucketCategory, string> = {
-  food: "#AAFF00",
+  food: "#FFBB00",
   transport: "#438FFF",
-  accommodation: "#40BF4A",
+  accommodation: "#EC4899",
   activities: "#438FFF",
   shopping: "#9D50BB",
   emergency: "#FF3B30",
