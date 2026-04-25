@@ -9,17 +9,51 @@
     height: 100%;
   }
   body {
+    /* Black fallback sits *under* the WebGL aurora canvas (z=-10).
+       Surfaces above use translucency so the canvas shows through. */
     @apply bg-bunq-warm text-bunq antialiased;
     font-feature-settings: "cv11", "ss01", "ss03";
+  }
+  /* Static gradient fallback for reduced-motion users — the WebGL canvas
+     never mounts, so paint a calm aurora-ish gradient on the wrapper instead. */
+  .app-background {
+    background:
+      radial-gradient(ellipse at 20% 20%, rgba(157, 80, 187, 0.35), transparent 55%),
+      radial-gradient(ellipse at 80% 30%, rgba(67, 143, 255, 0.28), transparent 60%),
+      radial-gradient(ellipse at 50% 90%, rgba(64, 191, 74, 0.2), transparent 60%),
+      #000;
   }
 }
 
 @layer components {
   .card {
-    @apply bg-bunq-soft rounded-xl border border-white/[0.08] p-5;
+    @apply rounded-3xl border-2 border-white/[0.08] p-6;
+    background-color: rgba(28, 28, 30, 0.78);
+    backdrop-filter: blur(10px) saturate(140%);
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
+  }
+  /* Reveal-card: outer container holds a base layer + a clip-path-animated
+     overlay that expands from a circle anchored at the top-left on hover.
+     CSS-only, no GSAP needed. */
+  .reveal-card {
+    @apply relative w-full overflow-hidden rounded-3xl border-2;
+  }
+  .reveal-card-overlay {
+    clip-path: circle(40px at 56px 56px);
+    transition: clip-path 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: clip-path;
+  }
+  .reveal-card:hover .reveal-card-overlay,
+  .reveal-card:focus-within .reveal-card-overlay {
+    clip-path: circle(160% at 56px 56px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .reveal-card-overlay {
+      transition: none;
+    }
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center rounded-xl bg-bunq-accent text-zinc-900 px-5 py-3 text-sm font-semibold transition hover:brightness-90 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center rounded-xl bg-black text-white px-5 py-3 text-sm font-semibold border border-white/15 transition hover:bg-zinc-900 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed;
   }
   .btn-ghost {
     @apply inline-flex items-center justify-center rounded-xl bg-white/10 text-white px-5 py-3 text-sm font-semibold border border-white/10 transition hover:bg-white/15;
@@ -41,6 +75,127 @@
       #438fff 75%,
       #9d50bb 100%
     );
+  }
+
+  /* ---------------------------------------------------------------
+   * Glass surfaces — used by the sidebar, chat panel, and modals.
+   * Tuned so the aurora background is visible through them while
+   * the foreground text stays comfortably readable.
+   * ------------------------------------------------------------- */
+  .glass-panel {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.06) 0%,
+      rgba(255, 255, 255, 0.02) 100%
+    );
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow:
+      0 1px 0 0 rgba(255, 255, 255, 0.06) inset,
+      0 12px 40px -12px rgba(0, 0, 0, 0.5);
+  }
+
+  /* Liquid-glass chat shell. Slightly heavier blur + a soft sheen. */
+  .glass-chat {
+    position: relative;
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.07) 0%,
+      rgba(255, 255, 255, 0.025) 60%,
+      rgba(255, 255, 255, 0.04) 100%
+    );
+    backdrop-filter: blur(22px) saturate(160%);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow:
+      0 1px 0 0 rgba(255, 255, 255, 0.08) inset,
+      0 0 0 1px rgba(0, 0, 0, 0.2),
+      0 24px 60px -20px rgba(0, 0, 0, 0.6);
+  }
+  .glass-chat::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.08),
+      transparent 35%
+    );
+    mix-blend-mode: screen;
+    opacity: 0.6;
+  }
+
+  /* Bubble for user messages (right-aligned). */
+  .glass-bubble-user {
+    background: rgba(170, 255, 0, 0.08);
+    border: 1px solid rgba(170, 255, 0, 0.18);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 4px 20px -8px rgba(0, 0, 0, 0.4);
+  }
+
+  /* Bubble for assistant messages (left-aligned). */
+  .glass-bubble-assistant {
+    background: rgba(28, 28, 30, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 4px 20px -8px rgba(0, 0, 0, 0.4);
+  }
+
+  /* Translucent input field that sits inside the glass chat shell. */
+  .glass-input {
+    @apply w-full rounded-xl px-3 py-2 text-sm text-white outline-none placeholder-white/30 transition;
+    background: rgba(0, 0, 0, 0.32);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color-scheme: dark;
+  }
+  .glass-input:focus {
+    border-color: rgba(170, 255, 0, 0.55);
+    box-shadow: 0 0 0 3px rgba(170, 255, 0, 0.18);
+  }
+
+  /* Flush-edge variant of glass-panel — no border, just the blurred surface
+     and a single right hairline. Used by the sidebar (which sits flush to
+     three viewport edges, so a full border would create awkward hairlines). */
+  .sidebar-glass {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.05) 0%,
+      rgba(255, 255, 255, 0.015) 100%
+    );
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    border-right: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow:
+      0 1px 0 0 rgba(255, 255, 255, 0.04) inset,
+      8px 0 30px -16px rgba(0, 0, 0, 0.6);
+  }
+
+  /* Sidebar → main divider: gradient hairline + soft falloff. */
+  .sidebar-divider {
+    position: relative;
+  }
+  .sidebar-divider::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -1px;
+    width: 1px;
+    background: linear-gradient(
+      180deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.18) 18%,
+      rgba(255, 255, 255, 0.08) 82%,
+      transparent 100%
+    );
+    pointer-events: none;
   }
 }
 

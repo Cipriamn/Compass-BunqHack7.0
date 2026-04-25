@@ -294,7 +294,7 @@ function StatCard({
   sub?: string;
 }) {
   return (
-    <div className="rounded-xl bg-bunq-soft border border-white/[0.08] p-3">
+    <div className="rounded-xl border border-white/[0.08] bg-[rgba(28,28,30,0.78)] p-3 backdrop-blur-md">
       <div className="text-[11px] text-white/40 uppercase tracking-wide">{label}</div>
       <div className={`text-base font-bold mt-0.5 ${accent ? "text-bunq-accent" : "text-white"}`}>
         {value}

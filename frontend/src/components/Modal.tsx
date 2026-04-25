@@ -38,11 +38,11 @@ export default function Modal({
       aria-label={title}
     >
       <div
-        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/55 backdrop-blur-md"
         onClick={onClose}
       />
       <div
-        className={`relative bg-bunq-soft rounded-2xl border border-white/[0.08] shadow-2xl w-full ${
+        className={`glass-panel relative rounded-2xl shadow-2xl w-full ${
           compact ? "max-w-md" : "max-w-2xl h-[85vh]"
         } flex flex-col overflow-hidden`}
         onClick={(e) => e.stopPropagation()}

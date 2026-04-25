@@ -153,17 +153,17 @@ export default function TripAgentChat({
   };
 
   return (
-    <div className="flex flex-col h-full bg-bunq-warm">
+    <div className={embedded ? "flex flex-col h-full" : "flex flex-col h-full glass-chat rounded-2xl"}>
       {/* Message list */}
       <div
         ref={messagesRef}
         className="flex-1 min-h-0 overflow-y-auto px-5 py-6 space-y-4"
       >
         {messagesQuery.isLoading && (
-          <div className="text-sm text-white/30 text-center">Loading…</div>
+          <div className="text-sm text-white/40 text-center">Loading…</div>
         )}
         {messages.length === 0 && !messagesQuery.isLoading && (
-          <div className="text-sm text-white/40 text-center py-8 max-w-xs mx-auto">
+          <div className="text-sm text-white/50 text-center py-8 max-w-xs mx-auto">
             Tell me about the trip — destination, dates, budget, who you're travelling with.
             You can also drop in a flight or hotel screenshot.
           </div>
@@ -173,22 +173,22 @@ export default function TripAgentChat({
         ))}
         {pending && (
           <div className="flex justify-start">
-            <div className="bg-bunq-soft border border-white/[0.08] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/50">
+            <div className="glass-bubble-assistant rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/60">
               <span className="animate-pulse">Thinking…</span>
             </div>
           </div>
         )}
       </div>
 
-      {/* Input area */}
-      <div className="border-t border-white/[0.08] px-4 py-3 space-y-2 bg-bunq-soft/50">
+      {/* Input area — sits inside the glass shell, separated by a subtle hairline. */}
+      <div className="border-t border-white/[0.08] px-4 py-3 space-y-2">
         {/* Quick suggestions */}
         <div className="flex flex-wrap gap-1.5">
           {suggestions.map((s: string) => (
             <button
               key={s}
               type="button"
-              className="text-xs rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-white/50 hover:text-white hover:border-white/20 transition-colors"
+              className="text-xs rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-white/70 backdrop-blur-sm hover:text-white hover:border-white/25 hover:bg-white/[0.1] transition-colors"
               onClick={() => setMessage(s)}
             >
               {s}
@@ -199,7 +199,7 @@ export default function TripAgentChat({
         <UploadDropzone onFiles={(f) => setFiles((curr) => [...curr, ...f])} disabled={pending} />
 
         {files.length > 0 && (
-          <ul className="text-xs text-white/50 space-y-0.5">
+          <ul className="text-xs text-white/60 space-y-0.5">
             {files.map((f, i) => (
               <li key={i} className="flex justify-between">
                 <span className="flex items-center gap-1"><Paperclip className="h-3 w-3" aria-hidden /> {f.name}</span>
@@ -227,7 +227,7 @@ export default function TripAgentChat({
 
         <div className="flex gap-2">
           <textarea
-            className="input resize-none flex-1 text-sm"
+            className="glass-input resize-none flex-1 text-sm"
             rows={2}
             placeholder="Type anything — destination, dates, budget…"
             value={message}
@@ -243,10 +243,10 @@ export default function TripAgentChat({
             <button
               type="button"
               title={isRecording ? "Stop recording" : "Record voice message"}
-              className={`flex items-center justify-center w-10 h-10 rounded-xl border transition-colors ${
+              className={`flex items-center justify-center w-10 h-10 rounded-xl border backdrop-blur-sm transition-colors ${
                 isRecording
-                  ? "bg-red-500/20 border-red-500/60 text-red-400 hover:bg-red-500/30"
-                  : "bg-white/[0.04] border-white/10 text-white/50 hover:text-white hover:border-white/20"
+                  ? "bg-red-500/20 border-red-500/60 text-red-300 hover:bg-red-500/30"
+                  : "bg-white/[0.06] border-white/10 text-white/70 hover:text-white hover:border-white/25 hover:bg-white/[0.1]"
               }`}
               onClick={isRecording ? stopRecording : startRecording}
               disabled={pending}
@@ -262,7 +262,7 @@ export default function TripAgentChat({
             </button>
           </div>
         </div>
-        <div className="text-[10px] text-white/20 text-right">Cmd/Ctrl + Enter to send</div>
+        <div className="text-[10px] text-white/30 text-right">Cmd/Ctrl + Enter to send</div>
       </div>
     </div>
   );
@@ -275,7 +275,7 @@ function MessageBubble({ message }: { message: AgentMessage }) {
   if (isUser) {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[78%] bg-bunq-surface-high border border-white/[0.08] rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
+        <div className="glass-bubble-user max-w-[78%] rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
           {message.content}
         </div>
       </div>
@@ -285,7 +285,7 @@ function MessageBubble({ message }: { message: AgentMessage }) {
   return (
     <div className="flex justify-start flex-col gap-2 max-w-[85%]">
       {/* Text reply */}
-      <div className="bg-bunq-soft border border-white/[0.08] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/90 prose prose-invert prose-sm max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-headings:text-white prose-a:text-bunq-accent prose-strong:text-white prose-code:text-bunq-accent prose-code:bg-white/10 prose-code:px-1 prose-code:rounded prose-pre:bg-white/5 prose-pre:border prose-pre:border-white/10">
+      <div className="glass-bubble-assistant rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/90 prose prose-invert prose-sm max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-headings:text-white prose-a:text-bunq-accent prose-strong:text-white prose-code:text-bunq-accent prose-code:bg-white/10 prose-code:px-1 prose-code:rounded prose-pre:bg-white/5 prose-pre:border prose-pre:border-white/10">
         <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
       </div>
 
@@ -297,7 +297,7 @@ function MessageBubble({ message }: { message: AgentMessage }) {
 
 function BlueprintCard({ facts }: { facts: ExtractedFacts }) {
   return (
-    <div className="rounded-xl border border-bunq-accent/40 bg-bunq-soft p-4 space-y-3">
+    <div className="glass-bubble-assistant rounded-xl border border-bunq-accent/40 p-4 space-y-3">
       <div className="font-bold text-white text-base">Trip Blueprint</div>
 
       <div className="grid grid-cols-2 gap-3 text-xs">
