@@ -1,12 +1,9 @@
 """Multimodal upload ingest.
 
 Text extraction strategy:
-    * PDF → extract embedded text with PyMuPDF (``fitz``); if parsing
-      fails we fall back to bytes-to-ascii heuristics (good enough to
-      catch EUR amounts in many invoices/itineraries).
-    * Image → load via Pillow and extract basic metadata (dimensions,
-      format, textual metadata / EXIF), then run OCR via Tesseract when
-      available.
+    * PDF → extract embedded text with PyMuPDF (``fitz``); if the text is
+      sparse (scanned PDF), render each page as an image and run OCR.
+    * Image → load via Pillow, run OCR via Tesseract when available.
     * Text/CSV/JSON → read as UTF-8.
     * Everything else → return filename-based hints only.
 
@@ -20,7 +17,6 @@ agent uses, so uploading a flight screenshot named
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import shutil
@@ -29,6 +25,13 @@ from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# Tesseract binary locations to probe when it is not on PATH.
+_TESSERACT_CANDIDATES = [
+    "/opt/homebrew/bin/tesseract",   # macOS Homebrew (Apple Silicon + Intel)
+    "/usr/local/bin/tesseract",       # macOS Homebrew (Intel legacy)
+    "/usr/bin/tesseract",             # Linux apt
+]
 
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"}
 PDF_MIMES = {"application/pdf"}
@@ -79,9 +82,47 @@ def _read_pdf(path: Path) -> str:
     try:
         import fitz  # type: ignore
         with fitz.open(str(path)) as doc:
-            return "\n".join(page.get_text() for page in doc)[:20_000]
+            pages = list(doc)
+            text = "\n".join(page.get_text() for page in pages)
+            # If embedded text is sparse, the PDF is likely scanned — run OCR
+            # on each page rendered as an image.
+            if len(text.strip()) < 100 * len(pages):
+                ocr_chunks = _ocr_pdf_pages(doc)
+                if ocr_chunks:
+                    return ocr_chunks[:20_000]
+            return text[:20_000]
     except Exception:
         return _read_bytes_heuristic(path)
+
+
+def _ocr_pdf_pages(doc) -> str:
+    """Render each PDF page as a PIL image and run Tesseract OCR on it."""
+    try:
+        from PIL import Image  # type: ignore
+    except ImportError:
+        return ""
+
+    tesseract_cmd = _find_tesseract()
+    if not tesseract_cmd:
+        return ""
+
+    try:
+        import pytesseract  # type: ignore
+        pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
+    except ImportError:
+        return ""
+
+    chunks: list[str] = []
+    for page in doc:
+        try:
+            pix = page.get_pixmap(dpi=150)
+            img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            text = pytesseract.image_to_string(img)
+            if text.strip():
+                chunks.append(text.strip())
+        except Exception:
+            continue
+    return "\n\n".join(chunks)
 
 
 def _read_bytes_heuristic(path: Path) -> str:
@@ -103,26 +144,20 @@ def _read_image(path: Path) -> str:
             chunks: list[str] = [
                 f"image format {image_format}",
                 f"image size {img.width}x{img.height}",
-                f"image mode {img.mode}",
             ]
 
+            # Include only plain-text metadata values — skip binary blobs
+            # (ICC profiles, raw EXIF bytes, etc.) which add noise.
             info = img.info or {}
+            _SKIP_KEYS = {"icc_profile", "exif", "xmp", "XML:com.adobe.xmp"}
             for key, value in info.items():
-                if isinstance(value, bytes):
-                    try:
-                        decoded = value.decode("utf-8", errors="ignore").strip()
-                    except Exception:
-                        decoded = ""
-                    if decoded:
-                        chunks.append(f"{key}: {decoded}")
-                elif isinstance(value, str) and value.strip():
-                    chunks.append(f"{key}: {value.strip()}")
-
-            exif = getattr(img, "getexif", lambda: None)()
-            if exif:
-                for _, value in exif.items():
-                    if isinstance(value, str) and value.strip():
-                        chunks.append(value.strip())
+                if key in _SKIP_KEYS:
+                    continue
+                if isinstance(value, str):
+                    clean = value.strip()
+                    # Only keep short, printable strings (e.g. XMP text nodes)
+                    if clean and len(clean) < 500 and clean.isprintable():
+                        chunks.append(f"{key}: {clean}")
 
             ocr_text = _ocr_image(img)
             if ocr_text:
@@ -133,8 +168,20 @@ def _read_image(path: Path) -> str:
         return ""
 
 
+def _find_tesseract() -> str | None:
+    """Return the path to the tesseract binary, or None if not found."""
+    cmd = shutil.which("tesseract")
+    if cmd:
+        return cmd
+    for candidate in _TESSERACT_CANDIDATES:
+        if Path(candidate).is_file():
+            return candidate
+    return None
+
+
 def _ocr_image(img) -> str:
-    if shutil.which("tesseract") is None:
+    tesseract_cmd = _find_tesseract()
+    if not tesseract_cmd:
         return ""
 
     try:
@@ -143,6 +190,7 @@ def _ocr_image(img) -> str:
         return ""
 
     try:
+        pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
         grayscale = img.convert("L")
         text = pytesseract.image_to_string(grayscale)
     except Exception:
