@@ -93,7 +93,7 @@ tool use. Add a Brave key to unlock the shopping advisor.
 cd backend && pip install -r requirements.txt
 cd frontend && npm install
 
-# Tests (170 passing as of this commit; one geo-IP test in test_trip_flow
+# Tests (174 passing as of this commit; one geo-IP test in test_trip_flow
 # is flaky in this devcontainer — deselect it with --deselect tests/test_trip_flow.py::test_travel_detection_endpoint)
 cd backend && python -m pytest -q
 
@@ -454,7 +454,49 @@ Two related VoiceAttachment invariants:
 - `<audio preload="auto">` so playback is buffered before the user
   clicks the play button. Don't drop the `preload`.
 
-### Haiku 4.5 + prompt caching
+### `afford_check` — null fields when no bucket exists for the category
+
+When the user asks about a category that has no bucket yet (e.g. the
+trip has a Food bucket but the user asks about Transport), the tool
+must **not** compute `bucket_remaining = 0 − amount` and surface a
+misleading negative number. Instead it returns:
+
+```python
+{
+    "bucket": None,
+    "bucket_remaining_after": None,
+    "can_afford": <bool based on total remaining only>,
+    "reason": "no bucket for category X; checked against total only",
+    ...
+}
+```
+
+`planner_agent._intent_afford` has a matching branch that renders
+"No `{category}` bucket — checked against total only" when
+`bucket_remaining_after is None`. If you add a new reply formatter for
+afford results, handle both cases. Tests in `test_tool_coverage.py`
+(`test_afford_check_no_bucket_*`) and `test_intent_router.py`
+(`test_afford_reply_handles_missing_bucket_gracefully`) pin this
+behaviour.
+
+### Prompt caching — `cache_control` goes on the system content block
+
+The Anthropic SDK does **not** accept `cache_control` as a top-level
+kwarg to `messages.create()`. Put it inside the system content block
+dict instead:
+
+```python
+# WRONG — silently ignored
+client.messages.create(..., cache_control={"type": "ephemeral"}, ...)
+
+# RIGHT — canonical placement
+client.messages.create(
+    ...,
+    system=[{"type": "text", "text": SYSTEM_PROMPT,
+             "cache_control": {"type": "ephemeral"}}],
+    ...
+)
+```
 
 Haiku 4.5's minimum cacheable prefix is **4096 tokens**. Our system
 prompt is shorter, so caching silently doesn't activate — that's fine,
@@ -514,3 +556,37 @@ the wiring is in place for when the prompt grows. Check
   returns timestamps as strings. Use `_parse_bunq_dt()` in `BunqRealClient`.
 - Don't auto-allocate buckets from STYLE_TEMPLATES in `build_buckets_for_trip`.
   Buckets start at zero; the agent or user fills them explicitly.
+
+## Known gaps (not yet fixed — see `AGENT_AUDIT_REPORT.md`)
+
+These were identified in the April 2026 audit pass but left out of scope:
+
+1. **Upload endpoint has no server-side size cap or content-type allowlist** —
+   `routers/uploads.py` accepts any file of any size. Add a max-bytes check
+   and a MIME-type allowlist (`image/*`, `application/pdf`, `audio/*`) at
+   the FastAPI layer before passing to `multimodal_service`.
+
+2. **Filename-derived destination misses `<place>_hotel_<dates>` ordering** —
+   `multimodal_service._extract_destination_from_filename` expects the
+   destination token to come before known noise words. Filenames like
+   `hilton_lisbon_may2026.pdf` are not currently handled.
+
+3. **Extracted facts carry no `source` or `confidence` field** —
+   `ExtractedFacts` has no provenance. If two extraction passes disagree,
+   it's impossible to audit which won and why.
+
+4. **Extraction failures are silent** — when the rule extractor produces no
+   fields (e.g. garbled OCR), the agent's reply gives no signal that
+   parsing failed. A "couldn't extract anything — please rephrase" path
+   would help.
+
+5. **No cassette-recorded test for the real Anthropic API code path** —
+   `AnthropicPlannerAgent` is only tested via integration tests that require
+   a live key. Add a VCR-style cassette or response fixture so CI can
+   exercise the LLM code path without a real API call.
+
+6. **`_dispatch_move_between_buckets` and `_dispatch_set_bucket_allocation`
+   open separate sessions** — these two rules-agent dispatch helpers open
+   their own `open_session()` context while the planner loop already holds
+   one, creating a second writer under WAL. It hasn't deadlocked in tests
+   but is structurally fragile; pass the session through instead.

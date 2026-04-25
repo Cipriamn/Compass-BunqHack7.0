@@ -207,6 +207,35 @@ def test_planner_agent_falls_back_to_regex_when_router_unavailable(client):
     assert "afford_check" in tools
 
 
+def test_afford_reply_handles_missing_bucket_gracefully(client):
+    """When the user asks about a category with no matching bucket, the
+    rules-agent reply must not render a misleading negative remainder
+    (the old behaviour). Instead it surfaces a "no bucket" line."""
+    trip_id = client.post("/api/trips", json={"name": "T"}).json()["id"]
+    client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={
+            "message": (
+                "Going to Lisbon May 10 to May 15 2026. Budget 1200 EUR. "
+                "Balanced. Solo."
+            )
+        },
+    )
+    # No buckets have been built, so afford_check finds no matching bucket.
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "can I afford 60 EUR for dinner tonight?"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    reply = body["assistant_message"]["content"]
+    assert "Affordability check" in reply
+    # The old format would have rendered "food after: -60.00 EUR".
+    # The new format must surface "No `food` bucket — checked against total only".
+    assert "No `food` bucket" in reply
+    assert "-60.00" not in reply
+
+
 def test_skills_set_is_locked_in():
     """If somebody adds a new skill they have to update the dispatch in
     PlannerAgent._handle_intents too. This test catches drift."""

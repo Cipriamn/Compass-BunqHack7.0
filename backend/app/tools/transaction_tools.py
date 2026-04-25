@@ -2,19 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
 from sqlmodel import select
 
-from ..models import (
-    Bucket,
-    BucketCategory,
-    PlannedExpense,
-    Transaction,
-    TransactionSource,
-)
+from ..models import Bucket, BucketCategory, PlannedExpense, Transaction
 from ..schemas import BucketRead, PlannedExpenseRead, TransactionRead
 from ..services import (
     categorization_service,
@@ -154,9 +147,12 @@ def afford_check(
 ) -> dict[str, Any]:
     """Tell the user whether a hypothetical spend fits the budget.
 
-    Returns: ``can_afford`` (bool), ``reason``, current bucket/remaining,
-    and the trip's current unallocated pool (budget not yet assigned to any
-    bucket — a buffer the user can pull from to top up a tight bucket).
+    Returns ``can_afford``, ``reason``, the matched ``bucket`` (or ``None``
+    when no bucket has been created for the inferred category — in that
+    case ``bucket_remaining_after`` is also ``None`` so callers don't render
+    a misleading negative remainder), the projected ``total_remaining_after``,
+    and the trip's current ``unallocated`` pool (budget not yet assigned to
+    any bucket — a buffer the user can pull from to top up a tight bucket).
     """
     value = to_decimal(amount)
     if value is None or value <= 0:
@@ -174,29 +170,46 @@ def afford_check(
         else:
             cat = categorization_service.categorize(description, None)
         dashboard = trip_service.build_dashboard(session, trip)
-        bucket = next(
+        bucket_summary = next(
             (b for b in dashboard.buckets if b.bucket.category == cat),
             None,
         )
-        bucket_remaining = bucket.remaining if bucket else Decimal("0.00")
-        projected_bucket = (bucket_remaining - value).quantize(Decimal("0.01"))
         projected_total = (dashboard.total_remaining - value).quantize(Decimal("0.01"))
-        can_afford = projected_total >= Decimal("0") and projected_bucket >= Decimal("-" + str(value) if not bucket else "0")
-        reason: str
-        if not bucket:
-            reason = f"no bucket for category {cat.value}; counted against total only"
-        elif projected_bucket < 0:
-            reason = f"bucket {bucket.bucket.name} would be over by {abs(projected_bucket)}"
+
+        if bucket_summary is None:
+            # No bucket exists for this category — judge against the total only.
+            return ok(
+                {
+                    "can_afford": projected_total >= Decimal("0"),
+                    "reason": (
+                        "total trip budget would be exceeded"
+                        if projected_total < 0
+                        else f"no bucket for category {cat.value}; checked against total only"
+                    ),
+                    "category": cat.value,
+                    "bucket": None,
+                    "bucket_remaining_after": None,
+                    "total_remaining_after": float(projected_total),
+                    "unallocated": float(dashboard.unallocated),
+                }
+            )
+
+        projected_bucket = (bucket_summary.remaining - value).quantize(Decimal("0.01"))
+        if projected_bucket < 0:
+            reason = (
+                f"bucket {bucket_summary.bucket.name} would be over by "
+                f"{abs(projected_bucket)}"
+            )
         elif projected_total < 0:
             reason = "total trip budget would be exceeded"
         else:
             reason = "fits within bucket and total remaining"
         return ok(
             {
-                "can_afford": can_afford and (projected_bucket >= 0 if bucket else True),
+                "can_afford": projected_bucket >= Decimal("0") and projected_total >= Decimal("0"),
                 "reason": reason,
                 "category": cat.value,
-                "bucket": BucketRead.model_validate(bucket.bucket).model_dump(mode="json") if bucket else None,
+                "bucket": BucketRead.model_validate(bucket_summary.bucket).model_dump(mode="json"),
                 "bucket_remaining_after": float(projected_bucket),
                 "total_remaining_after": float(projected_total),
                 "unallocated": float(dashboard.unallocated),
