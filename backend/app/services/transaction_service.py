@@ -144,7 +144,7 @@ def simulate_one_incoming(session: Session, trip: Trip) -> Transaction:
     amount = Decimal(f"{rng.uniform(low, high):.2f}")
 
     # Let the categorization pipeline decide (keyword first, LLM fallback).
-    category, llm_used = categorization_service.categorize_with_llm_fallback(
+    category, llm_used = categorization_service.categorize_tracked(
         merchant_name, merchant_name
     )
 
@@ -265,7 +265,7 @@ def _dto_to_transaction(
     buckets: dict[BucketCategory, Bucket],
     source: TransactionSource,
 ) -> Transaction:
-    category, llm_used = categorization_service.categorize_with_llm_fallback(
+    category, llm_used = categorization_service.categorize_tracked(
         dto.description, dto.merchant_name
     )
     bucket = buckets.get(category)
@@ -298,7 +298,7 @@ def add_manual_transaction(
 ) -> Transaction:
     llm_used = False
     if category is None:
-        category, llm_used = categorization_service.categorize_with_llm_fallback(
+        category, llm_used = categorization_service.categorize_tracked(
             description, merchant
         )
     buckets = _bucket_index(session, trip.id)  # type: ignore[arg-type]
@@ -342,7 +342,7 @@ def recategorize_other_transactions(session: Session, trip: Trip) -> list[Transa
 
     changed: list[Transaction] = []
     for tx in txs:
-        new_cat, llm_used = categorization_service.categorize_with_llm_fallback(
+        new_cat, llm_used = categorization_service.categorize_tracked(
             tx.description, tx.merchant_name
         )
         if new_cat == BucketCategory.OTHER and not llm_used:

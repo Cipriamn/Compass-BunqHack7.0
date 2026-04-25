@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { simulateIncoming, updateTransactionCategory } from "../api/trips";
+import { recategorizeOther, simulateIncoming, updateTransactionCategory } from "../api/trips";
 import type { BucketCategory, Transaction } from "../types";
 import { CategoryIcon } from "./Icon";
 
@@ -68,12 +68,20 @@ export default function LiveTransactionFeed({ tripId, recentTransactions, curren
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = setTimeout(() => setNewTxId(null), 3000);
 
-      if (tx.llm_categorized) {
+      // If the transaction landed in "other", immediately try to recategorize it.
+      let finalTx = tx;
+      if (tx.category === "other") {
+        const fixed = await recategorizeOther(tripId).catch(() => []);
+        const match = fixed.find((t) => t.id === tx.id);
+        if (match) finalTx = match;
+      }
+
+      if (finalTx.llm_categorized) {
         if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
         setToast({
-          txId: tx.id,
-          merchantName: tx.merchant_name ?? tx.description ?? "Transaction",
-          category: tx.category,
+          txId: finalTx.id,
+          merchantName: finalTx.merchant_name ?? finalTx.description ?? "Transaction",
+          category: finalTx.category,
         });
         toastTimerRef.current = setTimeout(dismissToast, 8000);
       }
