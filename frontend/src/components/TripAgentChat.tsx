@@ -2,10 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Calendar, CreditCard, MapPin, Paperclip, Send } from "lucide-react";
+import {
+  Calendar,
+  CreditCard,
+  FileText,
+  Image as ImageIcon,
+  MapPin,
+  Mic,
+  Paperclip,
+  Send,
+  type LucideIcon,
+} from "lucide-react";
 import { getMessages, getSuggestions, sendChat } from "../api/agent";
 import type { AgentMessage, Checklist, Trip } from "../types";
 import UploadDropzone from "./UploadDropzone";
+import VoiceAttachment from "./VoiceAttachment";
 import WaveformVisualizer from "./WaveformVisualizer";
 
 function MicIcon() {
@@ -42,6 +53,42 @@ interface ExtractedFacts {
   spending_style?: string | null;
 }
 
+
+interface Attachment {
+  kind: string;
+  filename: string;
+}
+
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp"]);
+const AUDIO_EXTS = new Set(["webm", "ogg", "mp3", "wav", "m4a", "aac", "flac"]);
+
+/**
+ * The backend appends "[kind: filename]" tokens to user message content
+ * for any uploaded files. Pull them out so we can render the message text
+ * cleanly and show the attachments as icon chips below the bubble.
+ */
+function parseUserMessage(content: string): {
+  text: string;
+  attachments: Attachment[];
+} {
+  const re = /\s*\[([^:\]]+):\s*([^\]]+)\]/g;
+  const attachments: Attachment[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(content)) !== null) {
+    attachments.push({ kind: match[1].trim(), filename: match[2].trim() });
+  }
+  let text = content.replace(re, "").trim();
+  if (text === "Uploaded document(s)") text = "";
+  return { text, attachments };
+}
+
+function attachmentIcon(att: Attachment): LucideIcon {
+  const ext = att.filename.split(".").pop()?.toLowerCase() ?? "";
+  const kind = att.kind.toLowerCase();
+  if (kind === "image" || IMAGE_EXTS.has(ext)) return ImageIcon;
+  if (kind === "voice" || kind === "audio" || AUDIO_EXTS.has(ext)) return Mic;
+  return FileText;
+}
 
 function parseBlueprint(message: AgentMessage): ExtractedFacts | null {
   if (!message.extracted_json || message.role !== "assistant") return null;
@@ -203,19 +250,34 @@ export default function TripAgentChat({
         </div>
 
         {files.length > 0 && (
-          <ul className="text-xs text-white/60 space-y-0.5">
-            {files.map((f, i) => (
-              <li key={i} className="flex justify-between">
-                <span className="flex items-center gap-1"><Paperclip className="h-3 w-3" aria-hidden /> {f.name}</span>
-                <button
-                  type="button"
-                  onClick={() => setFiles((curr) => curr.filter((_, idx) => idx !== i))}
-                  className="text-bunq-danger"
-                >
-                  remove
-                </button>
-              </li>
-            ))}
+          <ul className="text-xs text-white/60 space-y-1.5">
+            {files.map((f, i) => {
+              const remove = () =>
+                setFiles((curr) => curr.filter((_, idx) => idx !== i));
+              const isAudio =
+                f.type.startsWith("audio/") ||
+                /\.(webm|ogg|mp3|wav|m4a)$/i.test(f.name);
+              return (
+                <li key={i}>
+                  {isAudio ? (
+                    <VoiceAttachment file={f} onRemove={remove} />
+                  ) : (
+                    <div className="flex justify-between">
+                      <span className="flex items-center gap-1">
+                        <Paperclip className="h-3 w-3" aria-hidden /> {f.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={remove}
+                        className="text-bunq-danger"
+                      >
+                        remove
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
 
@@ -287,10 +349,32 @@ function MessageBubble({ message }: { message: AgentMessage }) {
   const blueprint = parseBlueprint(message);
 
   if (isUser) {
+    const { text, attachments } = parseUserMessage(message.content);
     return (
       <div className="flex justify-end">
-        <div className="glass-bubble-user max-w-[78%] rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
-          {message.content}
+        <div className="flex flex-col items-end gap-1.5 max-w-[78%]">
+          {text && (
+            <div className="glass-bubble-user rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
+              {text}
+            </div>
+          )}
+          {attachments.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 justify-end">
+              {attachments.map((att, i) => {
+                const IconCmp = attachmentIcon(att);
+                return (
+                  <span
+                    key={i}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2 py-1 text-[11px] text-white/80 max-w-[220px]"
+                    title={`${att.kind}: ${att.filename}`}
+                  >
+                    <IconCmp className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
+                    <span className="truncate">{att.filename}</span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     );
