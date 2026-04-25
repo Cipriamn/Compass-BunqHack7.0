@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, Fragment } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getChecklist, getMessages, sendChat } from "../api/agent";
 import type { AgentMessage, Checklist, Trip } from "../types";
@@ -19,6 +19,15 @@ interface ExtractedFacts {
   currency?: string | null;
   companions?: number | null;
   spending_style?: string | null;
+}
+
+function renderMarkdown(text: string) {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return <strong key={i}>{part.slice(2, -2)}</strong>;
+    }
+    return <Fragment key={i}>{part}</Fragment>;
+  });
 }
 
 function parseBlueprint(message: AgentMessage): ExtractedFacts | null {
@@ -190,7 +199,7 @@ function MessageBubble({ message }: { message: AgentMessage }) {
     return (
       <div className="flex justify-end">
         <div className="max-w-[78%] bg-bunq-surface-high border border-white/[0.08] rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
-          {message.content}
+          {renderMarkdown(message.content)}
         </div>
       </div>
     );
@@ -200,7 +209,7 @@ function MessageBubble({ message }: { message: AgentMessage }) {
     <div className="flex justify-start flex-col gap-2 max-w-[85%]">
       {/* Text reply */}
       <div className="bg-bunq-soft border border-white/[0.08] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/90 whitespace-pre-wrap">
-        {message.content}
+        {renderMarkdown(message.content)}
       </div>
 
       {/* Trip Blueprint card — shown when facts were extracted */}
