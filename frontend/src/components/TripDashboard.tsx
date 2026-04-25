@@ -5,6 +5,7 @@ import { getDashboard, syncTransactions } from "../api/trips";
 import { ApiError } from "../api/client";
 import type { BucketCategory, TripDashboard as Dashboard, Transaction } from "../types";
 import BucketEditor from "./BucketEditor";
+import LiveTransactionFeed from "./LiveTransactionFeed";
 import PlannedExpenses from "./PlannedExpenses";
 import { CategoryIcon } from "./Icon";
 
@@ -184,9 +185,10 @@ export default function TripDashboard({ tripId }: Props) {
             </div>
           )}
 
-          {/* Recent transactions */}
-          <RecentTransactions
-            transactions={dashboard.recent_transactions}
+          {/* Live transaction feed */}
+          <LiveTransactionFeed
+            tripId={tripId}
+            recentTransactions={dashboard.recent_transactions}
             currency={trip.currency}
           />
         </div>
@@ -280,46 +282,6 @@ function StatCard({
   );
 }
 
-function RecentTransactions({
-  transactions,
-  currency,
-}: {
-  transactions: Transaction[];
-  currency: string;
-}) {
-  if (transactions.length === 0) return null;
-  return (
-    <div className="card space-y-3">
-      <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase">
-        Recent Transactions
-      </div>
-      {transactions.slice(0, 6).map((tx) => {
-        const cat = tx.category as BucketCategory;
-        const bg = CATEGORY_BG[cat] ?? "bg-white/10";
-        const isNeg = Number(tx.amount) < 0;
-        return (
-          <div key={tx.id} className="flex items-center gap-3">
-            <span className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center flex-shrink-0`}>
-              <CategoryIcon category={cat} className="h-4 w-4" />
-            </span>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm text-white truncate">
-                {tx.merchant_name ?? tx.description ?? "Transaction"}
-              </div>
-              <div className="text-[11px] text-white/40 capitalize">
-                {tx.category} · {formatRelative(tx.occurred_at)}
-              </div>
-            </div>
-            <div className={`text-sm font-semibold flex-shrink-0 ${isNeg ? "text-white" : "text-bunq-green"}`}>
-              {isNeg ? "" : "+"}
-              {Number(tx.amount).toFixed(2)} {currency}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
 function formatRelative(dateStr: string): string {
   const d = new Date(dateStr);

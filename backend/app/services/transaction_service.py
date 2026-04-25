@@ -99,6 +99,103 @@ def ingest_from_bunq(
     return created
 
 
+def simulate_one_incoming(session: Session, trip: Trip) -> Transaction:
+    """Simulate a single bunq payment arriving right now.
+
+    Mimics the shape of a real bunq webhook-triggered ingest: picks a
+    realistic merchant and amount for one of the trip's existing buckets,
+    marks the source as BUNQ, and stamps it with the current time so it
+    appears at the top of Recent Transactions.
+    """
+    import uuid as _uuid
+
+    _MERCHANTS: dict[BucketCategory, list[tuple[str, float, float]]] = {
+        BucketCategory.FOOD: [
+            ("Tapas 24", 12, 48),
+            ("Café de l'Acadèmia", 18, 55),
+            ("La Paradeta", 22, 60),
+            ("Pans & Company", 6, 14),
+            ("Gelato Giovanni", 3, 9),
+            ("Cervecería Catalana", 15, 45),
+        ],
+        BucketCategory.TRANSPORT: [
+            ("TMB Metro", 2.40, 2.40),
+            ("Uber BCN", 8, 22),
+            ("Barcelona Taxi", 10, 30),
+            ("Renfe Rodalies", 3, 9),
+        ],
+        BucketCategory.ACTIVITIES: [
+            ("Sagrada Família Tickets", 26, 36),
+            ("Park Güell", 10, 10),
+            ("Flamenco Cordobes", 45, 75),
+            ("Museu Picasso", 12, 14),
+        ],
+        BucketCategory.SHOPPING: [
+            ("Zara Passeig de Gràcia", 25, 90),
+            ("El Corte Inglés", 30, 120),
+            ("Mercat de la Boqueria", 8, 30),
+            ("Mango", 20, 80),
+        ],
+        BucketCategory.ACCOMMODATION: [
+            ("Hotel Arts Barcelona", 180, 300),
+            ("Airbnb Eixample", 90, 160),
+        ],
+        BucketCategory.EMERGENCY: [
+            ("Farmàcia Clot", 12, 45),
+            ("Clínica Rápida BCN", 60, 180),
+        ],
+        BucketCategory.OTHER: [
+            ("Vodafone ES Roaming", 5, 15),
+            ("ATM Withdrawal", 20, 100),
+            ("CaixaBank Fee", 2, 5),
+        ],
+    }
+
+    rng = random.Random()
+
+    # Prefer categories that have a bucket with remaining budget.
+    buckets = session.exec(select(Bucket).where(Bucket.trip_id == trip.id)).all()
+    if not buckets:
+        raise ValueError("trip has no buckets — build buckets first")
+
+    bucket_map: dict[BucketCategory, Bucket] = {}
+    for b in buckets:
+        if b.category not in bucket_map:
+            bucket_map[b.category] = b
+
+    candidates = [
+        cat for cat, b in bucket_map.items()
+        if cat in _MERCHANTS
+    ]
+    if not candidates:
+        candidates = [BucketCategory.OTHER]
+
+    category = rng.choice(candidates)
+    bucket = bucket_map.get(category)
+    merchant_options = _MERCHANTS.get(category, [("Merchant", 5, 50)])
+    merchant_name, low, high = rng.choice(merchant_options)
+    amount = Decimal(f"{rng.uniform(low, high):.2f}")
+
+    tx = Transaction(
+        trip_id=trip.id,  # type: ignore[arg-type]
+        bucket_id=bucket.id if bucket else None,
+        amount=-amount,
+        currency=trip.currency,
+        description=merchant_name,
+        merchant_name=merchant_name,
+        occurred_at=datetime.now(tz=timezone.utc),
+        category=category,
+        source=TransactionSource.BUNQ,
+        # Use a random negative int as a fake bunq payment ID so
+        # de-duplication logic never confuses it with a real payment.
+        bunq_payment_id=-(abs(hash(_uuid.uuid4())) % (10 ** 9)),
+        counterparty_iban_masked=f"NL{rng.randint(10,99)}BUNQ{rng.randint(1000,9999)}",
+    )
+    session.add(tx)
+    session.flush()
+    return tx
+
+
 def simulate_transactions(
     session: Session,
     trip: Trip,
