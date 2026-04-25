@@ -38,26 +38,6 @@
     backdrop-filter: blur(10px) saturate(140%);
     -webkit-backdrop-filter: blur(10px) saturate(140%);
   }
-  /* Reveal-card: outer container holds a base layer + a clip-path-animated
-     overlay that expands from a circle anchored at the top-left on hover.
-     CSS-only, no GSAP needed. */
-  .reveal-card {
-    @apply relative w-full overflow-hidden rounded-3xl border-2;
-  }
-  .reveal-card-overlay {
-    clip-path: circle(40px at 56px 56px);
-    transition: clip-path 0.7s cubic-bezier(0.22, 1, 0.36, 1);
-    will-change: clip-path;
-  }
-  .reveal-card:hover .reveal-card-overlay,
-  .reveal-card:focus-within .reveal-card-overlay {
-    clip-path: circle(160% at 56px 56px);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .reveal-card-overlay {
-      transition: none;
-    }
-  }
   .btn-primary {
     @apply inline-flex items-center justify-center rounded-xl bg-black text-white px-5 py-3 text-sm font-semibold border border-white/15 transition hover:bg-zinc-900 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed;
   }
@@ -152,9 +132,7 @@
     box-shadow: 0 4px 20px -8px rgba(0, 0, 0, 0.4);
   }
 
-  /* Translucent input field that sits inside the glass chat shell.
-     A slow-cycling RGB halo glows around the textbar via two animated
-     @property-registered custom properties (top of file). */
+  /* Translucent input field that sits inside the glass chat shell. */
   .glass-input {
     @apply w-full rounded-xl px-3 py-2 text-sm text-white outline-none placeholder-white/30 transition;
     background: rgba(0, 0, 0, 0.32);
@@ -162,22 +140,9 @@
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
     color-scheme: dark;
-    box-shadow:
-      0 0 16px -4px var(--chat-glow-1),
-      0 0 28px -8px var(--chat-glow-2);
-    animation: chat-rgb-cycle 14s linear infinite;
   }
   .glass-input:focus {
     border-color: rgba(255, 255, 255, 0.35);
-    box-shadow:
-      0 0 0 3px rgba(255, 255, 255, 0.08),
-      0 0 24px -2px var(--chat-glow-1),
-      0 0 40px -6px var(--chat-glow-2);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .glass-input {
-      animation: none;
-    }
   }
 
   /* Flush-edge variant of glass-panel — no border, just the blurred surface
@@ -186,8 +151,8 @@
   .sidebar-glass {
     background: linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.05) 0%,
-      rgba(255, 255, 255, 0.015) 100%
+      rgba(10, 10, 12, 0.82) 0%,
+      rgba(6, 6, 8, 0.78) 100%
     );
     backdrop-filter: blur(18px) saturate(140%);
     -webkit-backdrop-filter: blur(18px) saturate(140%);
