@@ -5,7 +5,8 @@ Text extraction strategy:
       fails we fall back to bytes-to-ascii heuristics (good enough to
       catch EUR amounts in many invoices/itineraries).
     * Image → load via Pillow and extract basic metadata (dimensions,
-      format, textual metadata / EXIF) before any OCR step.
+      format, textual metadata / EXIF), then run OCR via Tesseract when
+      available.
     * Text/CSV/JSON → read as UTF-8.
     * Everything else → return filename-based hints only.
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -92,12 +94,14 @@ def _read_bytes_heuristic(path: Path) -> str:
 
 
 def _read_image(path: Path) -> str:
-    from PIL import Image  # type: ignore
+    from PIL import Image, ImageOps  # type: ignore
 
     try:
         with Image.open(str(path)) as img:
+            image_format = img.format or "unknown"
+            img = ImageOps.exif_transpose(img)
             chunks: list[str] = [
-                f"image format {img.format or 'unknown'}",
+                f"image format {image_format}",
                 f"image size {img.width}x{img.height}",
                 f"image mode {img.mode}",
             ]
@@ -120,9 +124,30 @@ def _read_image(path: Path) -> str:
                     if isinstance(value, str) and value.strip():
                         chunks.append(value.strip())
 
+            ocr_text = _ocr_image(img)
+            if ocr_text:
+                chunks.append(ocr_text)
+
             return "\n".join(chunks)
     except Exception:
         return ""
+
+
+def _ocr_image(img) -> str:
+    if shutil.which("tesseract") is None:
+        return ""
+
+    try:
+        import pytesseract  # type: ignore
+    except ImportError:
+        return ""
+
+    try:
+        grayscale = img.convert("L")
+        text = pytesseract.image_to_string(grayscale)
+    except Exception:
+        return ""
+    return text.strip()
 
 
 def _guess_kind(filename: str, text: str) -> str:
