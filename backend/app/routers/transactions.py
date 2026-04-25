@@ -14,6 +14,7 @@ from ..models import Transaction
 from ..schemas import (
     SplitRequest,
     SyncBunqRequest,
+    TransactionCategoryUpdate,
     TransactionCreate,
     TransactionRead,
 )
@@ -136,6 +137,39 @@ def split(
     session.commit()
     session.refresh(updated)
     return TransactionRead.model_validate(updated)
+
+
+@router.patch("/{transaction_id}/category", response_model=TransactionRead)
+def update_category(
+    trip_id: int,
+    transaction_id: int,
+    payload: TransactionCategoryUpdate,
+    session: Session = Depends(get_session),
+) -> TransactionRead:
+    trip = trip_service.get_trip(session, trip_id)
+    if not trip:
+        raise HTTPException(status_code=404, detail="trip not found")
+    tx = session.exec(
+        select(Transaction).where(
+            Transaction.id == transaction_id, Transaction.trip_id == trip.id
+        )
+    ).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail="transaction not found")
+    from sqlmodel import select as _select
+    from ..models import Bucket
+    bucket = session.exec(
+        _select(Bucket).where(
+            Bucket.trip_id == trip.id, Bucket.category == payload.category
+        )
+    ).first()
+    tx.category = payload.category
+    tx.bucket_id = bucket.id if bucket else None
+    tx.llm_categorized = False
+    session.add(tx)
+    session.commit()
+    session.refresh(tx)
+    return TransactionRead.model_validate(tx)
 
 
 @router.delete("/{transaction_id}", status_code=204)

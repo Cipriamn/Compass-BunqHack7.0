@@ -152,6 +152,7 @@ class Transaction(SQLModel, table=True):
     split_with: Optional[str] = None
     split_share: Optional[Decimal] = Field(default=None, decimal_places=2)
     note: Optional[str] = None
+    llm_categorized: bool = Field(default=False)
 
     trip: "Trip" = Relationship(back_populates="transactions")
 

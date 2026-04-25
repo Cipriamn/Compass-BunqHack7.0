@@ -188,6 +188,11 @@ class TransactionRead(BaseModel):
     split_with: str | None
     split_share: Decimal | None
     note: str | None
+    llm_categorized: bool = False
+
+
+class TransactionCategoryUpdate(BaseModel):
+    category: BucketCategory
 
 
 class SplitRequest(BaseModel):

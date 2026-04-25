@@ -283,7 +283,9 @@ def _dto_to_transaction(
     buckets: dict[BucketCategory, Bucket],
     source: TransactionSource,
 ) -> Transaction:
-    category = categorization_service.categorize(dto.description, dto.merchant_name)
+    category, llm_used = categorization_service.categorize_with_llm_fallback(
+        dto.description, dto.merchant_name
+    )
     bucket = buckets.get(category)
     return Transaction(
         trip_id=trip.id,  # type: ignore[arg-type]
@@ -297,6 +299,7 @@ def _dto_to_transaction(
         source=source,
         bunq_payment_id=dto.id if source == TransactionSource.BUNQ else None,
         counterparty_iban_masked=dto.counterparty_iban_masked,
+        llm_categorized=llm_used,
     )
 
 
@@ -311,7 +314,11 @@ def add_manual_transaction(
     occurred_at: datetime | None = None,
     category: BucketCategory | None = None,
 ) -> Transaction:
-    category = category or categorization_service.categorize(description, merchant)
+    llm_used = False
+    if category is None:
+        category, llm_used = categorization_service.categorize_with_llm_fallback(
+            description, merchant
+        )
     buckets = _bucket_index(session, trip.id)  # type: ignore[arg-type]
     bucket = buckets.get(category)
     tx = Transaction(
@@ -324,6 +331,7 @@ def add_manual_transaction(
         occurred_at=occurred_at or datetime.now(tz=timezone.utc),
         category=category,
         source=TransactionSource.MANUAL,
+        llm_categorized=llm_used,
     )
     session.add(tx)
     session.flush()

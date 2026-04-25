@@ -1,8 +1,10 @@
-"""Keyword-based transaction categoriser.
+"""Transaction categorisation — keyword-first, LLM fallback.
 
-Dumb on purpose: for a hackathon prototype, a deterministic lookup gives
-predictable demos and makes it easy to explain why a transaction landed
-in a given bucket. Swap for an ML model later if accuracy matters.
+Keyword matching handles obvious cases fast and deterministically.
+When the keyword pass returns OTHER (unknown merchant), we optionally
+call Claude Haiku to infer the category from merchant name + description.
+The LLM path is skipped when ANTHROPIC_API_KEY is not configured, so
+the service degrades cleanly to keyword-only.
 """
 
 from __future__ import annotations
@@ -60,16 +62,86 @@ _KEYWORDS: list[tuple[BucketCategory, tuple[str, ...]]] = [
     ),
 ]
 
+_CATEGORY_NAMES = {
+    BucketCategory.FOOD: "food",
+    BucketCategory.TRANSPORT: "transport",
+    BucketCategory.ACCOMMODATION: "accommodation",
+    BucketCategory.ACTIVITIES: "activities",
+    BucketCategory.SHOPPING: "shopping",
+    BucketCategory.EMERGENCY: "emergency",
+    BucketCategory.OTHER: "other",
+}
 
-def categorize(description: str | None, merchant: str | None = None) -> BucketCategory:
-    """Map a free-form description/merchant string to a ``BucketCategory``.
+_VALID_CATEGORIES = set(_CATEGORY_NAMES.values())
 
-    Always returns a category — ``OTHER`` is the fall-through.
-    """
-    haystack = " ".join(filter(None, [description, merchant])).lower()
-    if not haystack:
-        return BucketCategory.OTHER
+
+def _keyword_match(haystack: str) -> BucketCategory | None:
     for category, keywords in _KEYWORDS:
         if any(kw in haystack for kw in keywords):
             return category
-    return BucketCategory.OTHER
+    return None
+
+
+def _llm_categorize(description: str | None, merchant: str | None) -> BucketCategory | None:
+    """Ask Claude Haiku to categorise a transaction. Returns None on any failure."""
+    try:
+        import anthropic
+        from ..config import get_settings
+        settings = get_settings()
+        if not settings.has_anthropic_credentials:
+            return None
+        client = anthropic.Anthropic(api_key=settings.anthropic_api_key_value)
+        prompt = (
+            "Categorize this bank transaction into exactly one of: "
+            "food, transport, accommodation, activities, shopping, emergency, other.\n"
+            f"Merchant: {merchant or 'unknown'}\n"
+            f"Description: {description or 'unknown'}\n"
+            "Reply with a single lowercase word from the list above. Nothing else."
+        )
+        message = client.messages.create(
+            model="claude-haiku-4-5",
+            max_tokens=10,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        raw = message.content[0].text.strip().lower()
+        if raw in _VALID_CATEGORIES:
+            return BucketCategory(raw)
+        return None
+    except Exception:
+        return None
+
+
+def categorize(
+    description: str | None,
+    merchant: str | None = None,
+) -> BucketCategory:
+    """Keyword match only. Always returns a category."""
+    haystack = " ".join(filter(None, [description, merchant])).lower()
+    if not haystack:
+        return BucketCategory.OTHER
+    return _keyword_match(haystack) or BucketCategory.OTHER
+
+
+def categorize_with_llm_fallback(
+    description: str | None,
+    merchant: str | None = None,
+) -> tuple[BucketCategory, bool]:
+    """Return (category, llm_used).
+
+    Tries keyword match first. If that returns OTHER and Anthropic
+    credentials are available, calls Haiku to infer the category.
+    llm_used is True only when the LLM result is actually used.
+    """
+    haystack = " ".join(filter(None, [description, merchant])).lower()
+    if not haystack:
+        return BucketCategory.OTHER, False
+
+    kw_result = _keyword_match(haystack)
+    if kw_result is not None:
+        return kw_result, False
+
+    llm_result = _llm_categorize(description, merchant)
+    if llm_result is not None and llm_result != BucketCategory.OTHER:
+        return llm_result, True
+
+    return BucketCategory.OTHER, False

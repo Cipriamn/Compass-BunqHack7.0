@@ -66,6 +66,7 @@ export interface Transaction {
   split_with: string | null;
   split_share: string | null;
   note: string | null;
+  llm_categorized: boolean;
 }
 
 export interface PlannedExpense {
