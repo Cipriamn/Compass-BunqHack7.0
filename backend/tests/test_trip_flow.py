@@ -43,14 +43,14 @@ def test_full_chat_flow_builds_buckets(client):
     assert payload["trip"]["companions"] == 2
     assert payload["trip"]["spending_style"] == "balanced"
 
-    # Buckets were built as part of the same turn (empty by default).
+    # Rule-based agent creates no buckets when the message contains no
+    # explicit per-category amounts — the LLM agent owns dynamic creation.
     buckets = client.get(f"/api/trips/{trip_id}/buckets").json()
-    assert len(buckets) == 7
-    assert all(float(b["allocated"]) == 0 for b in buckets)
+    assert buckets == []
 
-    # Dashboard shows all buckets; remaining equals full budget (nothing allocated yet).
+    # Dashboard with no buckets: remaining equals full budget.
     dash = client.get(f"/api/trips/{trip_id}/dashboard").json()
-    assert len(dash["buckets"]) == 7
+    assert dash["buckets"] == []
     assert dash["total_spent"] == "0.00"
     assert dash["total_remaining"] == "1200.00"
 

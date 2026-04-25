@@ -12,12 +12,25 @@ from ..services import budget_service
 from ..schemas import BucketRead
 from ._common import err, ok, open_session, require_trip, to_decimal
 
+_CATEGORY_LABELS = {
+    BucketCategory.FOOD: "Food & drinks",
+    BucketCategory.TRANSPORT: "Transport",
+    BucketCategory.ACCOMMODATION: "Accommodation",
+    BucketCategory.ACTIVITIES: "Activities",
+    BucketCategory.SHOPPING: "Shopping",
+    BucketCategory.EMERGENCY: "Emergency buffer",
+    BucketCategory.OTHER: "Other",
+}
 
-def build_buckets(trip_id: int, overrides: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Build (or rebuild) default bucket allocations for a trip.
 
-    ``overrides`` is a list of ``{category, allocated, name?}`` — unspecified
-    categories get the template's default percentage.
+def build_buckets(trip_id: int, buckets: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Build (or replace) budget buckets for a trip.
+
+    ``buckets`` is a list of ``{name, allocated, category?}``.
+    ``name`` is the primary identifier (e.g. "Flights to Tokyo", "Airbnb").
+    ``category`` is an optional coloring hint for the UI (defaults to "other").
+    Only the specified buckets are created — no fixed set of seven.
+    If ``name`` is absent the category's default label is used as the name.
     """
     with open_session() as session:
         trip = require_trip(session, trip_id)
@@ -25,23 +38,25 @@ def build_buckets(trip_id: int, overrides: list[dict[str, Any]] | None = None) -
             return err("not_found", f"trip {trip_id} not found")
         if trip.total_budget is None:
             return err("validation_error", "set total_budget before building buckets")
-        parsed_overrides = None
-        if overrides:
-            parsed_overrides = []
-            for entry in overrides:
+        parsed: list[tuple[str, Decimal, BucketCategory]] | None = None
+        if buckets:
+            parsed = []
+            for entry in buckets:
+                raw_cat = entry.get("category")
                 try:
-                    category = BucketCategory(entry["category"])
-                except (KeyError, ValueError):
-                    return err("validation_error", f"unknown category: {entry.get('category')}")
+                    category = BucketCategory(raw_cat) if raw_cat else BucketCategory.OTHER
+                except ValueError:
+                    category = BucketCategory.OTHER
                 amount = to_decimal(entry.get("allocated"))
                 if amount is None:
                     return err("validation_error", "allocated must be numeric")
-                parsed_overrides.append((category, amount, entry.get("name")))
-        buckets = budget_service.build_buckets_for_trip(session, trip, parsed_overrides)
+                name = (entry.get("name") or "").strip() or _CATEGORY_LABELS.get(category, category.value.title())
+                parsed.append((name, amount, category))
+        result = budget_service.build_buckets_for_trip(session, trip, parsed)
         return ok(
             {
                 "trip_id": trip.id,
-                "buckets": [BucketRead.model_validate(b).model_dump(mode="json") for b in buckets],
+                "buckets": [BucketRead.model_validate(b).model_dump(mode="json") for b in result],
             }
         )
 

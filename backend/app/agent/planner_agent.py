@@ -354,8 +354,8 @@ class PlannerAgent:
         # effects into this session before checking whether to build
         # buckets (``trip.total_budget`` is otherwise stale).
         session.refresh(trip)
-        if trip.total_budget is not None and not trip.buckets:
-            result = budget_tools.build_buckets(trip.id, overrides=facts.bucket_allocations_hint)
+        if trip.total_budget is not None and not trip.buckets and facts.bucket_allocations_hint:
+            result = budget_tools.build_buckets(trip.id, buckets=facts.bucket_allocations_hint)
             self._run(actions, "build_buckets", result)
             session.refresh(trip)
 

@@ -43,21 +43,20 @@ def test_build_and_transfer_buckets(db_session):
     db_session.add(trip)
     db_session.flush()
 
-    buckets = budget_service.build_buckets_for_trip(db_session, trip)
-    assert len(buckets) == 7
-    ids = {b.category: b.id for b in buckets}
-
-    # Seed allocations manually (buckets start empty now).
+    buckets = budget_service.build_buckets_for_trip(
+        db_session,
+        trip,
+        [
+            ("Food & drinks", Decimal("100.00"), BucketCategory.FOOD),
+            ("Shopping", Decimal("50.00"), BucketCategory.SHOPPING),
+        ],
+    )
+    assert len(buckets) == 2
     food = next(b for b in buckets if b.category == BucketCategory.FOOD)
     shopping = next(b for b in buckets if b.category == BucketCategory.SHOPPING)
-    food.allocated = Decimal("100.00")
-    shopping.allocated = Decimal("50.00")
-    db_session.add(food)
-    db_session.add(shopping)
-    db_session.flush()
 
     budget_service.transfer_between_buckets(
-        db_session, trip=trip, from_id=ids[BucketCategory.SHOPPING], to_id=ids[BucketCategory.FOOD], amount=Decimal("20.00")
+        db_session, trip=trip, from_id=shopping.id, to_id=food.id, amount=Decimal("20.00")
     )
     db_session.refresh(food)
     db_session.refresh(shopping)
@@ -65,11 +64,28 @@ def test_build_and_transfer_buckets(db_session):
     assert shopping.allocated == Decimal("30.00")
 
 
+def test_build_buckets_empty_when_no_spec(db_session):
+    """No spec → no buckets created."""
+    trip = _trip()
+    db_session.add(trip)
+    db_session.flush()
+
+    buckets = budget_service.build_buckets_for_trip(db_session, trip)
+    assert buckets == []
+
+
 def test_transfer_rejects_overdraw(db_session):
     trip = _trip()
     db_session.add(trip)
     db_session.flush()
-    buckets = budget_service.build_buckets_for_trip(db_session, trip)
+    buckets = budget_service.build_buckets_for_trip(
+        db_session,
+        trip,
+        [
+            ("Shopping", Decimal("50.00"), BucketCategory.SHOPPING),
+            ("Food & drinks", Decimal("0.00"), BucketCategory.FOOD),
+        ],
+    )
     shopping = next(b for b in buckets if b.category == BucketCategory.SHOPPING)
     food = next(b for b in buckets if b.category == BucketCategory.FOOD)
 

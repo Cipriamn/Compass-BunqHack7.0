@@ -17,7 +17,7 @@
 	// "forwardPorts": [],
 
 	// Install Claude Code after the container is created.
-	"postCreateCommand": "npm install -g @anthropic-ai/claude-code",
+	"postCreateCommand": "sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-eng && npm install -g @anthropic-ai/claude-code",
 
 	// Configure tool-specific properties.
 	"customizations": {

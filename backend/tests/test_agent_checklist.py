@@ -85,6 +85,16 @@ def test_move_between_buckets_intent(client):
             "message": "Going to Barcelona, May 10 to May 15 2026. Total budget 1000 EUR. Balanced style. Solo."
         },
     )
+    # Pre-create named buckets so the rule-based agent can perform the transfer.
+    client.post(
+        f"/api/trips/{trip_id}/buckets",
+        json={
+            "buckets": [
+                {"name": "Food", "allocated": 200, "category": "food"},
+                {"name": "Shopping", "allocated": 100, "category": "shopping"},
+            ]
+        },
+    )
     resp = client.post(
         f"/api/trips/{trip_id}/agent/chat",
         data={"message": "Move 20 EUR from Shopping to Food"},
@@ -149,8 +159,13 @@ def test_pdf_upload_extracts_text_facts(client, tmp_path):
     assert float(payload["trip"]["total_budget"]) == 1400
 
 
-def test_per_category_allocation_sums_to_total_and_builds_buckets(client):
-    """'100 EUR to hotels and 50 to food' → total budget 150, empty buckets created."""
+def test_per_category_allocation_sums_to_budget_no_auto_buckets(client):
+    """'100 EUR to hotels and 50 to food' → total budget 150, no auto-created buckets.
+
+    Dynamic bucket creation is the LLM agent's job; the rule-based agent only
+    creates buckets when the extractor finds structured line-item allocations.
+    Conversational phrasing doesn't trigger them.
+    """
     trip_id = _new_trip(client)
     resp = client.post(
         f"/api/trips/{trip_id}/agent/chat",
@@ -159,10 +174,9 @@ def test_per_category_allocation_sums_to_total_and_builds_buckets(client):
     assert resp.status_code == 200, resp.text
     payload = resp.json()
     assert float(payload["trip"]["total_budget"]) == 150
+    # No buckets auto-created from conversational text — LLM agent owns that.
     buckets = client.get(f"/api/trips/{trip_id}/buckets").json()
-    assert len(buckets) == 7
-    # Buckets are created empty — user allocates explicitly via agent or editor.
-    assert all(float(b["allocated"]) == 0 for b in buckets)
+    assert buckets == []
 
 
 def test_account_id_not_extracted_as_budget(client):
@@ -183,8 +197,8 @@ def test_account_id_not_extracted_as_budget(client):
     assert "3620668" not in payload["assistant_message"]["content"]
 
 
-def test_budget_set_triggers_buckets_without_full_checklist(client):
-    """Buckets are created as soon as a budget is provided, even with pending items."""
+def test_budget_set_alone_does_not_auto_create_buckets(client):
+    """Setting a budget alone does not create buckets — LLM agent owns dynamic creation."""
     trip_id = _new_trip(client)
     resp = client.post(
         f"/api/trips/{trip_id}/agent/chat",
@@ -192,9 +206,7 @@ def test_budget_set_triggers_buckets_without_full_checklist(client):
     )
     assert resp.status_code == 200, resp.text
     buckets = client.get(f"/api/trips/{trip_id}/buckets").json()
-    assert len(buckets) == 7
-    # All start at zero — user allocates via agent or bucket editor.
-    assert all(float(b["allocated"]) == 0 for b in buckets)
+    assert buckets == []
 
 
 def test_pdf_budget_notes_populate_bucket_overrides(client, tmp_path):

@@ -108,15 +108,13 @@ class BucketUpdate(BaseModel):
 
 
 class BucketAllocation(BaseModel):
-    category: BucketCategory
-    name: str | None = None
+    name: str  # human-readable label, e.g. "Flights to Tokyo"
     allocated: Decimal
+    category: BucketCategory = BucketCategory.OTHER  # coloring hint for the UI
 
 
 class BuildBucketsRequest(BaseModel):
-    # Optional override — when omitted, service picks defaults from
-    # spending_style.
-    allocations: list[BucketAllocation] | None = None
+    buckets: list[BucketAllocation] | None = None
 
 
 class TransferRequest(BaseModel):
