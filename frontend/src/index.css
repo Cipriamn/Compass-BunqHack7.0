@@ -2,6 +2,21 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Registered custom properties so the chat-shell rainbow glow can interpolate
+   smoothly between hex colors (without @property they would snap at each
+   keyframe). Modern browsers only — older ones get a step-wise cycle, which
+   still looks fine. */
+@property --chat-glow-1 {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #ff2df7;
+}
+@property --chat-glow-2 {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #00d4ff;
+}
+
 @layer base {
   html,
   body,
@@ -14,9 +29,11 @@
     @apply bg-bunq-warm text-bunq antialiased;
     font-feature-settings: "cv11", "ss01", "ss03";
   }
-  /* Static gradient fallback for reduced-motion users — the WebGL canvas
-     never mounts, so paint a calm aurora-ish gradient on the wrapper instead. */
-  .app-background {
+  /* Static gradient fallback — only painted when the WebGL canvas isn't
+     mounted (reduced-motion users or context-creation failure). The canvas
+     is opaque (alpha:false) so this MUST stay off the default selector,
+     otherwise it would bleed under the shader and tint the output. */
+  .app-background[data-reduced-motion="true"] {
     background:
       radial-gradient(ellipse at 20% 20%, rgba(157, 80, 187, 0.35), transparent 55%),
       radial-gradient(ellipse at 80% 30%, rgba(67, 143, 255, 0.28), transparent 60%),
@@ -146,7 +163,9 @@
     box-shadow: 0 4px 20px -8px rgba(0, 0, 0, 0.4);
   }
 
-  /* Translucent input field that sits inside the glass chat shell. */
+  /* Translucent input field that sits inside the glass chat shell.
+     A slow-cycling RGB halo glows around the textbar via two animated
+     @property-registered custom properties (top of file). */
   .glass-input {
     @apply w-full rounded-xl px-3 py-2 text-sm text-white outline-none placeholder-white/30 transition;
     background: rgba(0, 0, 0, 0.32);
@@ -154,10 +173,22 @@
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
     color-scheme: dark;
+    box-shadow:
+      0 0 16px -4px var(--chat-glow-1),
+      0 0 28px -8px var(--chat-glow-2);
+    animation: chat-rgb-cycle 14s linear infinite;
   }
   .glass-input:focus {
-    border-color: rgba(170, 255, 0, 0.55);
-    box-shadow: 0 0 0 3px rgba(170, 255, 0, 0.18);
+    border-color: rgba(255, 255, 255, 0.35);
+    box-shadow:
+      0 0 0 3px rgba(255, 255, 255, 0.08),
+      0 0 24px -2px var(--chat-glow-1),
+      0 0 40px -6px var(--chat-glow-2);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .glass-input {
+      animation: none;
+    }
   }
 
   /* Flush-edge variant of glass-panel — no border, just the blurred surface
@@ -226,4 +257,18 @@ input[type="range"]::-moz-range-thumb {
   background: #fff;
   border: none;
   cursor: pointer;
+}
+
+/* RGB halo cycle for the chat shell. Two offset colors so the glow always
+   has a primary hue and a secondary undertone, giving a richer rainbow feel
+   than a single rotating color. */
+@keyframes chat-rgb-cycle {
+  0%   { --chat-glow-1: #ff2df7; --chat-glow-2: #bf5fff; } /* magenta + violet */
+  14%  { --chat-glow-1: #bf5fff; --chat-glow-2: #00d4ff; } /* violet + cyan */
+  28%  { --chat-glow-1: #00d4ff; --chat-glow-2: #00ffa3; } /* cyan + mint */
+  43%  { --chat-glow-1: #00ffa3; --chat-glow-2: #aaff00; } /* mint + acid */
+  57%  { --chat-glow-1: #aaff00; --chat-glow-2: #ffe600; } /* acid + yellow */
+  71%  { --chat-glow-1: #ffe600; --chat-glow-2: #ff6b00; } /* yellow + orange */
+  85%  { --chat-glow-1: #ff6b00; --chat-glow-2: #ff2d6b; } /* orange + red-pink */
+  100% { --chat-glow-1: #ff2df7; --chat-glow-2: #bf5fff; } /* loop back */
 }

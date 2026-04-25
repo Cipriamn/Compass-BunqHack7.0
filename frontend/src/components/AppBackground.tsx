@@ -90,12 +90,20 @@ export default function AppBackground() {
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    if (prefersReducedMotion()) return;
+    if (prefersReducedMotion()) {
+      // Mark the container so the CSS fallback gradient kicks in.
+      container.dataset.reducedMotion = "true";
+      return;
+    }
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      // alpha:false matches the reference demo — the canvas is opaque, dark
+      // shader output stays pure black instead of letting the parent bleed
+      // through. This is what gives the shooting-stars-on-black look.
+      renderer = new THREE.WebGLRenderer({ antialias: true });
     } catch {
+      container.dataset.reducedMotion = "true";
       return;
     }
 
