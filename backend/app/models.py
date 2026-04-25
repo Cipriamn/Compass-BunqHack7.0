@@ -156,7 +156,6 @@ class Transaction(SQLModel, table=True):
 
     trip: "Trip" = Relationship(back_populates="transactions")
 
-
 class SandboxBusinessAccount(SQLModel, table=True):
     """Local handle for disposable bunq Sandbox merchant identities."""
 
