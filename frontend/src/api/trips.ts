@@ -89,6 +89,10 @@ export function simulateIncoming(tripId: number) {
   return apiPost<Transaction>(`/api/trips/${tripId}/transactions/incoming`, {});
 }
 
+export function recategorizeOther(tripId: number) {
+  return apiPost<Transaction[]>(`/api/trips/${tripId}/transactions/recategorize`, {});
+}
+
 export function updateTransactionCategory(
   tripId: number,
   transactionId: number,

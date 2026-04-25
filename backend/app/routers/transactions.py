@@ -139,6 +139,20 @@ def split(
     return TransactionRead.model_validate(updated)
 
 
+@router.post("/recategorize", response_model=List[TransactionRead])
+def recategorize_other(
+    trip_id: int,
+    session: Session = Depends(get_session),
+) -> list[TransactionRead]:
+    """Re-run categorization on all OTHER-category transactions for this trip."""
+    trip = trip_service.get_trip(session, trip_id)
+    if not trip:
+        raise HTTPException(status_code=404, detail="trip not found")
+    changed = transaction_service.recategorize_other_transactions(session, trip)
+    session.commit()
+    return [TransactionRead.model_validate(t) for t in changed]
+
+
 @router.patch("/{transaction_id}/category", response_model=TransactionRead)
 def update_category(
     trip_id: int,

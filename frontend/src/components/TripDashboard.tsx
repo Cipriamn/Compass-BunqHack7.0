@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { MapPin } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getDashboard, syncTransactions } from "../api/trips";
+import { getDashboard, recategorizeOther, syncTransactions } from "../api/trips";
 import { ApiError } from "../api/client";
 import type { BucketCategory, TripDashboard as Dashboard, Transaction } from "../types";
 import BucketEditor from "./BucketEditor";
@@ -50,6 +50,7 @@ export default function TripDashboard({ tripId }: Props) {
 
   useEffect(() => {
     syncTransactions(tripId, { limit: 50 })
+      .then(() => recategorizeOther(tripId))
       .then(() => queryClient.invalidateQueries({ queryKey: ["trip", tripId, "dashboard"] }))
       .catch(() => {});
   }, [tripId, queryClient]);

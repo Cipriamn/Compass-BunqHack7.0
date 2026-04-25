@@ -320,6 +320,43 @@ def add_manual_transaction(
     return tx
 
 
+def recategorize_other_transactions(session: Session, trip: Trip) -> list[Transaction]:
+    """Re-run categorization on every OTHER-category transaction for this trip.
+
+    Runs keyword match first, then LLM fallback.  Updates category, bucket_id,
+    and llm_categorized in place.  Returns only the transactions that changed.
+    """
+    txs = session.exec(
+        select(Transaction).where(
+            Transaction.trip_id == trip.id,
+            Transaction.category == BucketCategory.OTHER,
+        )
+    ).all()
+    if not txs:
+        return []
+
+    bucket_map: dict[BucketCategory, "Bucket"] = {}
+    for b in session.exec(select(Bucket).where(Bucket.trip_id == trip.id)).all():
+        if b.category not in bucket_map:
+            bucket_map[b.category] = b
+
+    changed: list[Transaction] = []
+    for tx in txs:
+        new_cat, llm_used = categorization_service.categorize_with_llm_fallback(
+            tx.description, tx.merchant_name
+        )
+        if new_cat == BucketCategory.OTHER and not llm_used:
+            continue
+        tx.category = new_cat
+        matched_bucket = bucket_map.get(new_cat) or bucket_map.get(BucketCategory.OTHER)
+        tx.bucket_id = matched_bucket.id if matched_bucket else None
+        tx.llm_categorized = llm_used
+        session.add(tx)
+        changed.append(tx)
+    session.flush()
+    return changed
+
+
 def split_transaction(
     session: Session, tx: Transaction, with_names: Iterable[str]
 ) -> Transaction:

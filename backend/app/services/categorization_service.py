@@ -9,7 +9,17 @@ the service degrades cleanly to keyword-only.
 
 from __future__ import annotations
 
+import unicodedata
+
 from ..models import BucketCategory
+
+
+def _strip_accents(s: str) -> str:
+    """Normalize accented characters so 'farmàcia' matches keyword 'farmacia'."""
+    return "".join(
+        c for c in unicodedata.normalize("NFKD", s)
+        if unicodedata.category(c) != "Mn"
+    )
 
 # Ordered so more specific matches win (e.g., "hospital" → emergency
 # before "other").
@@ -76,8 +86,9 @@ _VALID_CATEGORIES = set(_CATEGORY_NAMES.values())
 
 
 def _keyword_match(haystack: str) -> BucketCategory | None:
+    normalized = _strip_accents(haystack)
     for category, keywords in _KEYWORDS:
-        if any(kw in haystack for kw in keywords):
+        if any(kw in normalized for kw in keywords):
             return category
     return None
 
