@@ -256,7 +256,7 @@ export default function TripAgentChat({
               type="button"
               title="Send"
               aria-label="Send"
-              className="flex items-center justify-center w-10 h-10 rounded-xl bg-white text-black border border-white/30 transition-colors hover:bg-white/90 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
+              className="flex items-center justify-center w-10 h-10 rounded-xl bg-black text-white border border-white/15 transition-colors hover:bg-zinc-900 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
               onClick={send}
               disabled={pending || isRecording}
             >
