@@ -1,6 +1,6 @@
 import { PropsWithChildren, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutDashboard, Wallet, Plus } from "lucide-react";
+import { Compass, LayoutDashboard, Wallet, Plus } from "lucide-react";
 import { apiGet } from "../api/client";
 import { listTrips } from "../api/trips";
 import { useTripStore } from "../store/useTripStore";
@@ -117,8 +117,8 @@ export default function Layout({ children }: PropsWithChildren) {
         <div className="px-4 pt-5 pb-4">
           <button onClick={goHome} className="block">
             <div className="flex items-center gap-2">
-              <span className="w-7 h-7 rounded-lg bg-zinc-800/80 border border-white/15 flex items-center justify-center text-white text-xs font-bold">
-                C
+              <span className="w-7 h-7 rounded-lg bg-zinc-800/80 border border-white/15 flex items-center justify-center text-white">
+                <Compass className="h-4 w-4" aria-hidden />
               </span>
               <div>
                 <div className="text-xs font-bold tracking-wider text-white">COMPASS</div>
