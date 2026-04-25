@@ -6,9 +6,9 @@ import TravelDetectionBanner from "../components/TravelDetectionBanner";
 import { useTripStore } from "../store/useTripStore";
 
 const DESTINATION_GRADIENTS: Record<string, string> = {
-  tokyo: "from-purple-900 via-pink-900 to-orange-900",
-  paris: "from-blue-900 via-indigo-900 to-purple-900",
-  barcelona: "from-orange-900 via-red-900 to-pink-900",
+  tokyo: "from-purple-900 via-violet-900 to-zinc-900",
+  paris: "from-indigo-900 via-purple-900 to-zinc-900",
+  barcelona: "from-violet-900 via-purple-800 to-zinc-900",
   berlin: "from-zinc-900 via-slate-800 to-zinc-900",
   amsterdam: "from-teal-900 via-cyan-900 to-blue-900",
   "new york": "from-slate-900 via-zinc-800 to-slate-900",
@@ -173,15 +173,23 @@ function PastTripCard({
   onDelete: () => void;
 }) {
   return (
-    <div className="text-left rounded-xl overflow-hidden border border-white/[0.08] group relative">
+    <button
+      type="button"
+      onClick={onOpen}
+      className="w-full text-left rounded-xl overflow-hidden border border-white/[0.08] group relative cursor-pointer hover:border-white/20 transition"
+    >
       <div
         className={`bg-gradient-to-br ${tripGradient(trip.destination)} p-4 h-28 flex flex-col justify-between`}
       >
         <div className="flex items-start justify-between gap-2">
           <div className="font-semibold text-white text-sm leading-tight">{trip.name}</div>
           <button
+            type="button"
             className="rounded-md bg-black/60 px-2 py-1 text-[10px] text-red-300 hover:bg-red-500/30 transition"
-            onClick={onDelete}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
           >
             Delete
           </button>
@@ -196,20 +204,14 @@ function PastTripCard({
             </div>
           )}
           {trip.destination && (
-            <div className="text-xs text-bunq-accent/80 flex items-center gap-1 mt-0.5">
+            <div className="text-xs text-white/80 flex items-center gap-1 mt-0.5">
               <MapPin className="h-3 w-3" aria-hidden />
               {trip.destination}
             </div>
           )}
         </div>
       </div>
-      <button
-        className="w-full border-t border-white/[0.08] bg-black/20 px-3 py-2 text-left text-xs font-medium text-white/70 hover:bg-white/[0.04] hover:text-white transition"
-        onClick={onOpen}
-      >
-        Open trip
-      </button>
-    </div>
+    </button>
   );
 }
 
