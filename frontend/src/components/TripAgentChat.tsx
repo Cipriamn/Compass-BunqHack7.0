@@ -111,6 +111,10 @@ export default function TripAgentChat({
 }: Props) {
   const queryClient = useQueryClient();
   const [message, setMessage] = useState("");
+  // Mirrors the just-sent user text so we can render it as a bubble while
+  // the agent is thinking — keeps the chat from looking stale and stops the
+  // textbar from showing the old message.
+  const [optimisticUserMsg, setOptimisticUserMsg] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -208,21 +212,30 @@ export default function TripAgentChat({
 
   const send = async () => {
     if (!message.trim() && files.length === 0) return;
+    // Snapshot what the user sent so we can render it optimistically while
+    // the agent thinks, and restore it into the textbar on error.
+    const sentText = message;
+    const sentFiles = files;
+    setMessage("");
+    setFiles([]);
+    setOptimisticUserMsg(sentText.trim() || (sentFiles.length > 0 ? "📎 Uploaded file(s)" : ""));
     setPending(true);
     setError(null);
     try {
-      const response = await sendChat(tripId, message, files);
+      const response = await sendChat(tripId, sentText, sentFiles);
       onTripUpdated?.(response.trip);
       onChecklistUpdated?.(response.checklist);
       queryClient.invalidateQueries({ queryKey: ["trip", tripId, "messages"] });
       queryClient.invalidateQueries({ queryKey: ["trip", tripId, "dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["trip", tripId, "checklist"] });
       queryClient.invalidateQueries({ queryKey: ["trip", tripId, "suggestions"] });
-      setMessage("");
-      setFiles([]);
     } catch {
       setError("Something went wrong. Is the backend running?");
+      // Restore so the user can retry without retyping.
+      setMessage(sentText);
+      setFiles(sentFiles);
     } finally {
+      setOptimisticUserMsg(null);
       setPending(false);
     }
   };
@@ -246,6 +259,13 @@ export default function TripAgentChat({
         {messages.map((m) => (
           <MessageBubble key={m.id} message={m} />
         ))}
+        {pending && optimisticUserMsg && (
+          <div className="flex justify-end">
+            <div className="max-w-[78%] glass-bubble-user rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
+              {optimisticUserMsg}
+            </div>
+          </div>
+        )}
         {pending && (
           <div className="flex justify-start">
             <div className="glass-bubble-assistant rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/60">

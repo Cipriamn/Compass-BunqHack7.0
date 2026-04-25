@@ -160,7 +160,7 @@ class PlannerAgent:
     def _intent_afford(self, trip: Trip, user_text: str, actions: list[dict[str, Any]]) -> str:
         m = _AMOUNT_QUERY_RE.search(user_text)
         if not m:
-            return "I can check affordability if you give me an amount, e.g. 'Can I afford €60 for dinner?'"
+            return "Give me an amount and I'll check, e.g. *Can I afford €60 for dinner?*"
         amount = m.group(1).replace(",", ".")
         # Try to guess a category from nearby words (dinner, taxi, hotel…).
         from ..services.categorization_service import categorize
@@ -172,24 +172,27 @@ class PlannerAgent:
         self._run(actions, "afford_check", result)
         if not result.get("ok"):
             return (
-                "I couldn't run the affordability check yet. "
-                "Make sure your trip has a budget and buckets first."
+                "**Affordability check**\n\n"
+                "Couldn't run the check — set a total budget and build buckets first."
             )
         data = result["data"]
         verdict = "Yes" if data["can_afford"] else "Probably not"
+        bucket_label = (data.get("bucket") or {}).get("name") or data["category"]
         unallocated = data.get("unallocated") or 0
-        unallocated_note = (
-            f" You still have {unallocated:.2f} {trip.currency} unallocated to pull from if needed."
-            if unallocated and unallocated > 0
-            else ""
-        )
-        return (
-            f"{verdict} — spending {amount} {trip.currency} on {data['category']} would leave "
-            f"{data['bucket_remaining_after']:.2f} in that bucket and "
-            f"{data['total_remaining_after']:.2f} overall."
-            f"{unallocated_note} "
-            f"Reason: {data['reason']}."
-        )
+        cur = trip.currency
+        lines = [
+            "**Affordability check**",
+            "",
+            f"- Spend: **{amount} {cur}** on `{data['category']}`",
+            f"- {bucket_label} after: **{data['bucket_remaining_after']:.2f} {cur}**",
+            f"- Total after: **{data['total_remaining_after']:.2f} {cur}**",
+            f"- Verdict: **{verdict}** — {data['reason']}",
+        ]
+        if unallocated and unallocated > 0:
+            lines.append(
+                f"- Unallocated buffer: **{unallocated:.2f} {cur}** (can top up the bucket)"
+            )
+        return "\n".join(lines)
 
     def _intent_move(
         self, session: Session, trip: Trip, user_text: str, actions: list[dict[str, Any]]
@@ -218,17 +221,36 @@ class PlannerAgent:
         )
         self._run(actions, "move_between_buckets", result)
         if not result.get("ok"):
-            return f"Couldn't move the money: {result.get('message')}"
-        return (
-            f"Moved {amount} {trip.currency} from {from_bucket.name} → {to_bucket.name}. "
-            f"Check the dashboard for the new totals."
-        )
+            return (
+                "**Bucket transfer**\n\n"
+                f"Couldn't move the money: {result.get('message')}"
+            )
+        data = result.get("data", {})
+        new_from = data.get("from", {}).get("allocated")
+        new_to = data.get("to", {}).get("allocated")
+        cur = trip.currency
+        lines = [
+            "**Bucket transfer**",
+            "",
+            f"- **{from_bucket.name}** → **{to_bucket.name}**: **{amount} {cur}**",
+        ]
+        if new_from is not None and new_to is not None:
+            lines.append(
+                f"  - {from_bucket.name} now **{new_from} {cur}**, "
+                f"{to_bucket.name} now **{new_to} {cur}**"
+            )
+        lines.append("")
+        lines.append("Check the dashboard for the updated split.")
+        return "\n".join(lines)
 
     def _intent_redistribute(self, trip: Trip, actions: list[dict[str, Any]]) -> str:
         result = budget_tools.suggest_redistribution(trip.id)
         self._run(actions, "suggest_redistribution", result)
         if not result.get("ok"):
-            return "I couldn't check your buckets right now. Make sure the trip has a budget and buckets set up."
+            return (
+                "**Redistribution plan**\n\n"
+                "Couldn't check your buckets — set a total budget and build buckets first."
+            )
         return _format_redistribution_reply(trip, result["data"])
 
     def _check_low_buckets(
@@ -447,22 +469,42 @@ class PlannerAgent:
         if next_item is None or cl.all_answered(checklist):
             if any(a.get("tool") == "build_buckets" and a.get("result", {}).get("ok") for a in actions):
                 return self._budget_proposal_text(session, trip, ack)
-            return (
-                ack
-                + " Great, I have everything I need. Take a look at the bucket split on "
-                "the dashboard — tell me if you want me to move money around."
+            closing = (
+                "Great, I have everything I need. "
+                "Check the bucket split on the dashboard — tell me if you want to move money around."
             )
+            return f"{ack}\n\n{closing}" if ack != prompts.GREETING else closing
 
         question = prompts.NEXT_QUESTION_COPY.get(next_item, "Anything else I should know?")
-        return f"{ack} {question}".strip()
+        return f"{ack}\n\n{question}"
 
     def _budget_proposal_text(self, session: Session, trip: Trip, ack: str) -> str:
         session.refresh(trip)
-        parts: list[str] = []
+        cur = trip.currency
+        total = trip.total_budget or Decimal("0")
+        rows = ["| Bucket | Allocated | Share |", "|---|---|---|"]
+        sum_allocated = Decimal("0")
         for bucket in sorted(trip.buckets, key=lambda b: b.sort_order):
-            parts.append(f"• {bucket.name}: {bucket.allocated:.2f} {trip.currency}")
-        body = "\n".join(parts)
-        return f"{ack}\n\n{prompts.BUDGET_PROPOSAL_COPY}\n\n{body}"
+            sum_allocated += bucket.allocated or Decimal("0")
+            share = (
+                f"{int((bucket.allocated / total) * 100)}%"
+                if total and total > 0 and bucket.allocated
+                else "—"
+            )
+            rows.append(f"| {bucket.name} | **{bucket.allocated:.2f} {cur}** | {share} |")
+        unallocated = total - sum_allocated if total else Decimal("0")
+        unallocated_line = (
+            f"\n- Unallocated: **{unallocated:.2f} {cur}** (not yet assigned)"
+            if unallocated > Decimal("0.01")
+            else ""
+        )
+        return (
+            "**Bucket setup**\n\n"
+            f"{prompts.BUDGET_PROPOSAL_COPY}\n\n"
+            + "\n".join(rows)
+            + unallocated_line
+            + (f"\n\n{ack}" if ack and ack != prompts.GREETING else "")
+        )
 
     # ------------------------------------------------------------------
     # Helpers
@@ -509,27 +551,33 @@ def _advance_expense_checklist(
 
 
 def _format_redistribution_reply(trip: Trip, data: dict) -> str:
-    """Format a redistribution suggestion as a human-readable reply."""
+    """Format a redistribution suggestion as structured markdown."""
+    cur = trip.currency
     if not data.get("has_suggestions"):
         needy = data.get("needy", [])
         if needy:
-            names = ", ".join(n["name"] for n in needy)
+            names = ", ".join(f"**{n['name']}**" for n in needy)
             return (
-                f"Your {names} bucket is running low but I couldn't find enough surplus "
-                "in other buckets to cover it. Consider adding more funds to your trip budget."
+                "**Redistribution plan**\n\n"
+                f"{names} running low, but no other bucket has enough surplus to cover it.\n\n"
+                "Consider topping up the trip's total budget."
             )
-        return "Your buckets all look healthy — no redistribution needed right now."
+        return (
+            "**Redistribution plan**\n\n"
+            "All buckets look healthy — no redistribution needed right now."
+        )
 
     moves = data["proposed_moves"]
+    needy_names = ", ".join(f"**{n['name']}**" for n in data["needy"])
     move_lines = [
-        f"• Move {trip.currency} {m['amount']} from {m['from_bucket_name']} → {m['to_bucket_name']}"
-        for m in moves
+        f"{i}. **{m['from_bucket_name']}** → **{m['to_bucket_name']}**: **{m['amount']} {cur}**"
+        for i, m in enumerate(moves, 1)
     ]
-    needy_names = ", ".join(n["name"] for n in data["needy"])
     return (
-        f"Your {needy_names} bucket is running low. Here's a suggested redistribution:\n\n"
+        "**Redistribution plan**\n\n"
+        f"{needy_names} running low. Suggested moves:\n\n"
         + "\n".join(move_lines)
-        + "\n\nReply 'yes' to apply these transfers, or tell me a different amount to move."
+        + "\n\nReply **yes** to apply these transfers, or tell me a different split."
     )
 
 
@@ -559,30 +607,40 @@ def _acknowledge(
     trip: Trip,
     actions: list[dict[str, Any]],
 ) -> str:
-    pieces: list[str] = []
+    """Return a 'Trip details captured' markdown block, or GREETING if nothing
+    new was captured this turn."""
+    bullets: list[str] = []
     if facts.destination:
-        pieces.append(f"destination: {facts.destination}")
+        bullets.append(f"- Destination: **{facts.destination}**")
     if facts.start_date and facts.end_date:
-        pieces.append(f"dates: {facts.start_date.isoformat()} → {facts.end_date.isoformat()}")
+        bullets.append(
+            f"- Dates: `{facts.start_date.isoformat()}` → `{facts.end_date.isoformat()}`"
+        )
     if facts.total_budget is not None and any(
         a.get("tool") == "trip_set_budget" for a in actions
     ):
-        pieces.append(
-            f"budget: {facts.total_budget} {facts.currency or trip.currency}"
+        bullets.append(
+            f"- Budget: **{facts.total_budget} {facts.currency or trip.currency}**"
         )
     if facts.companions is not None:
-        pieces.append(
-            "solo trip"
+        bullets.append(
+            "- Travellers: **solo**"
             if facts.companions == 1
-            else f"{facts.companions} travellers"
+            else f"- Travellers: **{facts.companions}**"
         )
     if facts.spending_style is not None:
-        pieces.append(f"{facts.spending_style.value} style")
+        bullets.append(f"- Style: **{facts.spending_style.value}**")
     if facts.emergency_buffer_pct is not None:
-        pieces.append(f"{facts.emergency_buffer_pct}% emergency buffer")
-    if not pieces:
+        bullets.append(f"- Emergency buffer: **{facts.emergency_buffer_pct}%**")
+
+    if any(a.get("tool") == "add_manual_transaction" and a.get("result", {}).get("ok") for a in actions):
+        bullets.append("- Logged a paid expense")
+    if any(a.get("tool") == "add_planned_expense" and a.get("result", {}).get("ok") for a in actions):
+        bullets.append("- Added a planned expense")
+
+    if not bullets:
         return prompts.GREETING
-    return "Got it — " + ", ".join(pieces) + "."
+    return "**Trip details captured**\n\n" + "\n".join(bullets)
 
 
 _agent_singleton: Any | None = None

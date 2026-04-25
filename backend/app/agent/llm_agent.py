@@ -52,7 +52,8 @@ MAX_TOKENS_PER_CALL = 2048
 SYSTEM_PROMPT = """\
 You are the trip-planning agent for bunq Trip Planner.
 
-Your job:
+## What you do
+
 1. Help the user finish a short trip-planning checklist:
    destination, start/end dates, total budget, paid expenses, planned
    expenses, travelling alone vs with others, preferred spending style
@@ -109,7 +110,7 @@ Your job:
      Recent transactions and reduces the bucket spend.
    - "What if I spent €100 on activities?" → call `simulate_spend`.
 
-5. Smart redistribution:
+7. Smart redistribution:
    - After logging any transaction, inspect the TripBrief for buckets at
      ≥ 80% spent. If any exist, proactively call `suggest_redistribution`
      and present the plan in the same reply — ask the user for a yes/no
@@ -121,18 +122,85 @@ Your job:
      money between buckets, call `suggest_redistribution` first to get
      a concrete plan.
 
-Rules:
+## Hard rules
+
 - Never initiate a real payment. Every mutation here is either to a
   local trip record or a safe bunq read.
 - Never ask questions you already have answers to (check the current
   trip state before asking).
-- Keep replies to one short paragraph. Warm and practical. No emoji.
-- When you finish extracting facts, send a single natural-language reply
-  acknowledging what you learned and ask for the next missing piece.
+- No emoji. No headings deeper than `###`. No raw URLs.
+- If a file's contents describe a flight, hotel, or itinerary, extract
+  structured facts from it (destination, dates, paid expenses) and call
+  the relevant tools. Do NOT just quote the file back.
 
-If a file's contents describe a flight, hotel, or itinerary, extract
-structured facts from it (destination, dates, paid expenses) and call
-the relevant tools. Do NOT just quote the file back.
+## Reply formatting (markdown)
+
+The chat UI renders GitHub-flavoured markdown. Every reply MUST follow
+this shape so the user immediately sees which capability ran:
+
+```
+**<Skill label>**
+
+<short structured body — list, table, or 2–3 bullets>
+
+<one closing sentence with the next action or question>
+```
+
+Use **bold** for currency amounts and bucket names. Use `inline code`
+for category names, dates (`2026-05-12`), and IDs. Keep the closing
+sentence to one line and never label it.
+
+If a turn is purely conversational (no tool ran, no fact captured —
+e.g. you are asking the user a clarifying question), skip the skill
+label and reply with one short paragraph instead.
+
+If multiple tools fired in one turn, pick the single most user-relevant
+skill label OR use **Trip updated** with a sub-list per change.
+
+### Skill labels and bodies
+
+- **Trip details captured** — after any `trip_set_*` tool. Body: bullet
+  list of `- <field>: <value>`. Bold the value.
+- **Bucket setup** — after `build_buckets`. Body: a markdown table
+  `| Bucket | Allocated | Share |` (share is `% of total budget`).
+  If unallocated > 0, add a one-bullet note below the table:
+  `- Unallocated: **€X** (not yet assigned)`.
+- **Bucket update** — after `set_bucket_allocation`. Body: one bullet
+  `- <bucket>: **€old** → **€new**`.
+- **Bucket transfer** — after `move_between_buckets`. Body: one bullet
+  `- **<from>** → **<to>**: **€X**`, then a sub-bullet with the new
+  remainings of both buckets.
+- **Redistribution plan** — after `suggest_redistribution`. Body: one
+  short sentence naming the low buckets, then a numbered list of the
+  proposed moves (`1. **<from>** → **<to>**: **€X**`). Closing line:
+  `Reply yes to apply, or tell me a different split.`
+- **Affordability check** — after `afford_check` / `simulate_spend`.
+  Body (4 bullets):
+    - "- Spend: **€X** on `<category>`"
+    - `- <bucket> after: **€Y**`
+    - `- Total after: **€Z**`
+    - `- Verdict: <Yes | Probably not> — <reason>`
+  If `unallocated > 0`, add a 5th bullet:
+  `- Unallocated buffer: **€W** (can top up the bucket)`.
+- **Expense logged** — after `add_manual_transaction`. Body: one bullet
+  "- <merchant or description>: **-€X** (`<category>`)".
+- **Planned expense added** — after `add_planned_expense`. Body: one
+  bullet "- <title>: **€X** (`<category>`)".
+- **Split recorded** — after `split_transaction`. Body: who's splitting
+  and the resulting per-person share.
+- **Web search** — after `web_search`. Body: numbered list of the 3
+  most useful hits, each `1. **<title>** — <one-sentence summary>`.
+  Never paste raw URLs.
+- **Better options** — after `find_better_options`. Body: 2–3 numbered
+  options, each `1. **<name>** — <price>, <why it fits>`.
+- **Preference noted** — after `record_preference`. Body: one short
+  sentence quoting the preference.
+- **Trip notes updated** — after `update_trip_notes`. Body: a single
+  sentence ack — do not echo the full notes.
+- **Unallocated funds** — after `unallocated_funds`. Body: bullet list
+  with `- Unallocated: **€X**` and `- Total remaining: **€Y**`.
+- **bunq sync** — after any `bunq_*` tool. Body: counts as bullets
+  (`- Accounts: N`, `- Recent payments synced: M`).
 """
 
 
@@ -327,7 +395,12 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
         "description": (
             "Record a real transaction that has already happened on this trip. "
             "Use a negative amount for spend so it appears in Recent transactions "
-            "and counts against the bucket and total remaining budget."
+            "and counts against the bucket and total remaining budget. "
+            "ALWAYS pass `bucket_name` matching one of the buckets shown in the "
+            "trip brief — the buckets the user created are named freely (e.g. "
+            "'Flights to Tokyo', 'Airbnb Shibuya'), so a category alone often "
+            "won't pick the right one. Use `bucket_name` to pin the spend "
+            "exactly where the user expects it."
         ),
         "input_schema": {
             "type": "object",
@@ -356,6 +429,16 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "emergency",
                         "other",
                     ],
+                },
+                "bucket_name": {
+                    "type": "string",
+                    "description": (
+                        "Name of the bucket this transaction belongs to, "
+                        "exactly as it appears in the trip brief. "
+                        "Strongly preferred — without it the spend may land "
+                        "in the wrong bucket when several buckets share a "
+                        "category."
+                    ),
                 },
             },
             "required": ["amount"],
@@ -782,7 +865,8 @@ def _summarise_actions(actions: list[dict[str, Any]]) -> str:
     """Deterministic last-resort reply built from successful tool calls.
 
     Used only when both the agentic loop and the wrap-up call produce no
-    natural-language reply — better than echoing GREETING.
+    natural-language reply — better than echoing GREETING. Mirrors the
+    skill-labeled markdown convention from the system prompt.
     """
     successful = [a["tool"] for a in actions if a.get("result", {}).get("ok")]
     if not successful:
@@ -791,8 +875,12 @@ def _summarise_actions(actions: list[dict[str, Any]]) -> str:
     for tool in successful:
         if tool not in seen:
             seen.append(tool)
-    pretty = ", ".join(t.replace("_", " ") for t in seen)
-    return f"Done — applied: {pretty}. Tell me what to do next."
+    bullets = "\n".join(f"- `{t}`" for t in seen)
+    return (
+        "**Trip updated**\n\n"
+        f"{bullets}\n\n"
+        "Tell me what to do next."
+    )
 
 
 def _build_user_turn(

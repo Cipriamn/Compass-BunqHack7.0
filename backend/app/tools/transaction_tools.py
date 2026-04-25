@@ -66,8 +66,18 @@ def add_manual_transaction(
     merchant: str | None = None,
     category: str | None = None,
     currency: str = "EUR",
+    bucket_name: str | None = None,
 ) -> dict[str, Any]:
-    """Record a manual transaction (positive = incoming, negative = outgoing)."""
+    """Record a manual transaction (positive = incoming, negative = outgoing).
+
+    ``bucket_name`` is optional — when supplied, the transaction is pinned
+    to the bucket whose name matches (exact, then case-insensitive
+    substring). This is the reliable way to credit a paid expense to one
+    of several buckets that share the same ``BucketCategory`` (e.g. a
+    user with both "Flights to Tokyo" and "Airbnb Shibuya" both
+    classified as ``other``). Without ``bucket_name`` the service layer
+    falls back to a name-keyword + category match.
+    """
     value = to_decimal(amount)
     if value is None:
         return err("validation_error", "amount must be numeric")
@@ -81,6 +91,24 @@ def add_manual_transaction(
                 cat = BucketCategory(category.lower())
             except ValueError:
                 return err("validation_error", f"unknown category: {category}")
+
+        bucket_id: int | None = None
+        if bucket_name:
+            needle = bucket_name.strip().lower()
+            rows = session.exec(
+                select(Bucket).where(Bucket.trip_id == trip.id)
+            ).all()
+            match = next((b for b in rows if b.name.lower() == needle), None)
+            if match is None:
+                match = next((b for b in rows if needle in b.name.lower()), None)
+            if match is None:
+                known = ", ".join(f'"{b.name}"' for b in rows)
+                return err(
+                    "not_found",
+                    f"No bucket named '{bucket_name}'. Known: {known}.",
+                )
+            bucket_id = match.id
+
         tx = transaction_service.add_manual_transaction(
             session,
             trip,
@@ -89,6 +117,7 @@ def add_manual_transaction(
             description=description,
             merchant=merchant,
             category=cat,
+            bucket_id=bucket_id,
         )
         return ok({"transaction": TransactionRead.model_validate(tx).model_dump(mode="json")})
 
