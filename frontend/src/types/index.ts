@@ -66,6 +66,7 @@ export interface Transaction {
   split_with: string | null;
   split_share: string | null;
   note: string | null;
+  llm_categorized: boolean;
 }
 
 export interface PlannedExpense {
@@ -84,6 +85,7 @@ export interface TripDashboard {
   trip: Trip;
   total_spent: string;
   total_remaining: string;
+  unallocated: string;
   days_left: number | null;
   daily_safe_spend: string | null;
   buckets: BucketSummary[];

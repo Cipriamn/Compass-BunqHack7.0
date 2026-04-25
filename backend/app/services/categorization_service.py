@@ -1,72 +1,60 @@
-"""Keyword-based transaction categoriser.
-
-Dumb on purpose: for a hackathon prototype, a deterministic lookup gives
-predictable demos and makes it easy to explain why a transaction landed
-in a given bucket. Swap for an ML model later if accuracy matters.
-"""
+"""Keyword-based transaction categoriser."""
 
 from __future__ import annotations
 
+import unicodedata
+
 from ..models import BucketCategory
 
-# Ordered so more specific matches win (e.g., "hospital" → emergency
-# before "other").
+
+def _normalize(s: str) -> str:
+    return "".join(
+        c for c in unicodedata.normalize("NFKD", s)
+        if unicodedata.category(c) != "Mn"
+    ).lower()
+
+
 _KEYWORDS: list[tuple[BucketCategory, tuple[str, ...]]] = [
-    (
-        BucketCategory.FOOD,
-        (
-            "restaurant", "cafe", "café", "bar", "food", "lunch", "dinner",
-            "breakfast", "mcdonald", "pizza", "starbucks", "eats", "grocery",
-            "supermarket", "albert heijn", "carrefour", "mercado", "tapas",
-            "gelato", "boqueria", "deli", "kitchen", "bistro",
-        ),
-    ),
-    (
-        BucketCategory.TRANSPORT,
-        (
-            "uber", "lyft", "taxi", "metro", "bus", "train", "ns ", "gvb",
-            "ov-", "airline", "klm", "ryanair", "vueling", "iberia", "flight",
-            "gas", "tmb", "cabify", "airport", "bolt ", "renfe",
-        ),
-    ),
-    (
-        BucketCategory.ACCOMMODATION,
-        (
-            "hotel", "airbnb", "hostel", "booking.com", "booking ", "marriott",
-            "hilton", "ibis", "ac hotel", "nh ", "catalonia",
-        ),
-    ),
-    (
-        BucketCategory.ACTIVITIES,
-        (
-            "museum", "ticket", "tour", "experience", "excursion", "sagrada",
-            "park guell", "flamenco", "stadium", "camp nou", "bike rental",
-            "walking tour", "cinema", "concert",
-        ),
-    ),
-    (
-        BucketCategory.SHOPPING,
-        (
-            "zara", "h&m", "nike", "clothing", "mall", "el corte ingles",
-            "custo", "boutique", "souvenir", "apple store",
-        ),
-    ),
-    (
-        BucketCategory.EMERGENCY,
-        (
-            "pharmacy", "farmacia", "hospital", "clinic", "doctor", "dentist",
-            "emergency",
-        ),
-    ),
+    (BucketCategory.FOOD, (
+        "restaurant", "cafe", "bar", "food", "lunch", "dinner", "breakfast",
+        "mcdonald", "pizza", "starbucks", "eats", "grocery", "supermarket",
+        "tapas", "gelato", "boqueria", "deli", "kitchen", "bistro",
+        "ristorante", "trattoria", "bodega", "consum", "lidl", "spar", "aldi",
+        "mercadona", "bakery", "bakeri",
+    )),
+    (BucketCategory.TRANSPORT, (
+        "uber", "lyft", "taxi", "metro", "bus", "train", "ns ", "gvb", "ov-",
+        "airline", "klm", "ryanair", "vueling", "iberia", "flight", "tmb",
+        "cabify", "airport", "bolt ", "renfe", "tram", "bicing", "rodalies",
+        "aeroport", "aeropuerto",
+    )),
+    (BucketCategory.ACCOMMODATION, (
+        "hotel", "airbnb", "hostel", "booking", "marriott", "hilton", "ibis",
+        "pension", "alberg",
+    )),
+    (BucketCategory.ACTIVITIES, (
+        "museum", "museu", "museo", "ticket", "tour", "experience", "excursion",
+        "sagrada", "park guell", "flamenco", "stadium", "camp nou",
+        "bike rental", "cinema", "concert", "teatre", "teatro", "galeria",
+        "aquarium", "zoo",
+    )),
+    (BucketCategory.SHOPPING, (
+        "zara", "h&m", "nike", "clothing", "mall", "el corte ingles",
+        "boutique", "souvenir", "apple store", "decathlon", "fnac",
+        "primark", "mango", "cortefiel", "mediamarkt", "ikea",
+    )),
+    (BucketCategory.EMERGENCY, (
+        "pharmacy", "farmacia", "hospital", "clinic", "doctor", "dentist",
+        "emergency", "urgencias", "urgencies",
+    )),
 ]
 
 
-def categorize(description: str | None, merchant: str | None = None) -> BucketCategory:
-    """Map a free-form description/merchant string to a ``BucketCategory``.
-
-    Always returns a category — ``OTHER`` is the fall-through.
-    """
-    haystack = " ".join(filter(None, [description, merchant])).lower()
+def categorize(
+    description: str | None,
+    merchant: str | None = None,
+) -> BucketCategory:
+    haystack = _normalize(" ".join(filter(None, [description, merchant])))
     if not haystack:
         return BucketCategory.OTHER
     for category, keywords in _KEYWORDS:

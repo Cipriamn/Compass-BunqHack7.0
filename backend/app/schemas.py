@@ -188,6 +188,11 @@ class TransactionRead(BaseModel):
     split_with: str | None
     split_share: Decimal | None
     note: str | None
+    llm_categorized: bool = False
+
+
+class TransactionCategoryUpdate(BaseModel):
+    category: BucketCategory
 
 
 class SplitRequest(BaseModel):
@@ -283,6 +288,7 @@ class TripDashboard(BaseModel):
     trip: TripRead
     total_spent: Decimal
     total_remaining: Decimal
+    unallocated: Decimal = Decimal("0.00")
     days_left: int | None
     daily_safe_spend: Decimal | None
     buckets: list[BucketSummary]

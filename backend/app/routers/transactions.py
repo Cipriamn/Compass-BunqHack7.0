@@ -14,6 +14,7 @@ from ..models import Transaction
 from ..schemas import (
     SplitRequest,
     SyncBunqRequest,
+    TransactionCategoryUpdate,
     TransactionCreate,
     TransactionRead,
 )
@@ -90,6 +91,29 @@ def sync_from_bunq(
     return [TransactionRead.model_validate(t) for t in created]
 
 
+@router.post("/incoming", response_model=TransactionRead, status_code=201)
+def incoming_transaction(
+    trip_id: int,
+    session: Session = Depends(get_session),
+) -> TransactionRead:
+    """Simulate a single bunq payment arriving right now.
+
+    Picks a realistic merchant, amount, and category for one of the
+    trip's existing buckets — identical to what would happen when bunq
+    fires a webhook after a card payment. Useful for live demos.
+    """
+    trip = trip_service.get_trip(session, trip_id)
+    if not trip:
+        raise HTTPException(status_code=404, detail="trip not found")
+    try:
+        tx = transaction_service.simulate_one_incoming(session, trip)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    session.commit()
+    session.refresh(tx)
+    return TransactionRead.model_validate(tx)
+
+
 @router.post("/split", response_model=TransactionRead)
 def split(
     trip_id: int,
@@ -113,6 +137,39 @@ def split(
     session.commit()
     session.refresh(updated)
     return TransactionRead.model_validate(updated)
+
+
+@router.patch("/{transaction_id}/category", response_model=TransactionRead)
+def update_category(
+    trip_id: int,
+    transaction_id: int,
+    payload: TransactionCategoryUpdate,
+    session: Session = Depends(get_session),
+) -> TransactionRead:
+    trip = trip_service.get_trip(session, trip_id)
+    if not trip:
+        raise HTTPException(status_code=404, detail="trip not found")
+    tx = session.exec(
+        select(Transaction).where(
+            Transaction.id == transaction_id, Transaction.trip_id == trip.id
+        )
+    ).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail="transaction not found")
+    from sqlmodel import select as _select
+    from ..models import Bucket
+    bucket = session.exec(
+        _select(Bucket).where(
+            Bucket.trip_id == trip.id, Bucket.category == payload.category
+        )
+    ).first()
+    tx.category = payload.category
+    tx.bucket_id = bucket.id if bucket else None
+    tx.llm_categorized = False
+    session.add(tx)
+    session.commit()
+    session.refresh(tx)
+    return TransactionRead.model_validate(tx)
 
 
 @router.delete("/{transaction_id}", status_code=204)

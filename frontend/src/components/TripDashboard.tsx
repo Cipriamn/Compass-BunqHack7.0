@@ -6,7 +6,9 @@ import { ApiError } from "../api/client";
 import type { BucketCategory, TripDashboard as Dashboard, Transaction } from "../types";
 import BucketEditor from "./BucketEditor";
 import BunqTravelFeatures from "./BunqTravelFeatures";
+import LiveTransactionFeed from "./LiveTransactionFeed";
 import PlannedExpenses from "./PlannedExpenses";
+import { useTripStore } from "../store/useTripStore";
 import { CategoryIcon } from "./Icon";
 
 interface Props {
@@ -36,6 +38,7 @@ const CATEGORY_BG: Record<BucketCategory, string> = {
 
 export default function TripDashboard({ tripId }: Props) {
   const queryClient = useQueryClient();
+  const openChat = useTripStore((s) => s.openChat);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["trip", tripId, "dashboard"],
     queryFn: () => getDashboard(tripId),
@@ -114,7 +117,16 @@ export default function TripDashboard({ tripId }: Props) {
       {/* Alerts */}
       {dashboard.alerts.length > 0 && (
         <div className="card bg-bunq-amber/10 border-bunq-amber/30 space-y-1">
-          <div className="font-semibold text-bunq-amber text-sm">Heads up</div>
+          <div className="flex items-center justify-between">
+            <div className="font-semibold text-bunq-amber text-sm">Heads up</div>
+            <button
+              type="button"
+              onClick={openChat}
+              className="text-xs text-bunq-amber/80 hover:text-bunq-amber underline underline-offset-2 transition-colors"
+            >
+              Suggest rebalancing →
+            </button>
+          </div>
           <ul className="list-disc list-inside text-sm text-white/70">
             {dashboard.alerts.map((a) => (
               <li key={a}>{a}</li>
@@ -127,7 +139,11 @@ export default function TripDashboard({ tripId }: Props) {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatCard label="Total budget" value={`${trip.total_budget ?? "—"} ${trip.currency}`} accent />
         <StatCard label="Spent" value={`${dashboard.total_spent} ${trip.currency}`} />
-        <StatCard label="Remaining" value={`${dashboard.total_remaining} ${trip.currency}`} />
+        <StatCard
+          label="Remaining"
+          value={`${dashboard.total_remaining} ${trip.currency}`}
+          sub={Number(dashboard.unallocated) > 0.01 ? `${dashboard.unallocated} unallocated` : undefined}
+        />
         <StatCard
           label="Daily safe spend"
           value={dashboard.daily_safe_spend ? `${dashboard.daily_safe_spend} ${trip.currency}` : "—"}
@@ -185,9 +201,10 @@ export default function TripDashboard({ tripId }: Props) {
             </div>
           )}
 
-          {/* Recent transactions */}
-          <RecentTransactions
-            transactions={dashboard.recent_transactions}
+          {/* Live transaction feed */}
+          <LiveTransactionFeed
+            tripId={tripId}
+            recentTransactions={dashboard.recent_transactions}
             currency={trip.currency}
           />
         </div>
@@ -250,6 +267,7 @@ export default function TripDashboard({ tripId }: Props) {
             buckets={activeBuckets}
             currency={trip.currency}
             totalBudget={trip.total_budget ? Number(trip.total_budget) : 0}
+            totalSpent={Number(dashboard.total_spent)}
           />
         )}
 
@@ -268,10 +286,12 @@ function StatCard({
   label,
   value,
   accent,
+  sub,
 }: {
   label: string;
   value: string;
   accent?: boolean;
+  sub?: string;
 }) {
   return (
     <div className="rounded-xl bg-bunq-soft border border-white/[0.08] p-3">
@@ -279,50 +299,11 @@ function StatCard({
       <div className={`text-base font-bold mt-0.5 ${accent ? "text-bunq-accent" : "text-white"}`}>
         {value}
       </div>
+      {sub && <div className="text-[10px] text-white/30 mt-0.5">{sub}</div>}
     </div>
   );
 }
 
-function RecentTransactions({
-  transactions,
-  currency,
-}: {
-  transactions: Transaction[];
-  currency: string;
-}) {
-  if (transactions.length === 0) return null;
-  return (
-    <div className="card space-y-3">
-      <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase">
-        Recent Transactions
-      </div>
-      {transactions.slice(0, 6).map((tx) => {
-        const cat = tx.category as BucketCategory;
-        const bg = CATEGORY_BG[cat] ?? "bg-white/10";
-        const isNeg = Number(tx.amount) < 0;
-        return (
-          <div key={tx.id} className="flex items-center gap-3">
-            <span className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center flex-shrink-0`}>
-              <CategoryIcon category={cat} className="h-4 w-4" />
-            </span>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm text-white truncate">
-                {tx.merchant_name ?? tx.description ?? "Transaction"}
-              </div>
-              <div className="text-[11px] text-white/40 capitalize">
-                {tx.category} · {formatRelative(tx.occurred_at)}
-              </div>
-            </div>
-            <div className={`text-sm font-semibold flex-shrink-0 ${isNeg ? "text-white" : "text-bunq-green"}`}>
-              {isNeg ? "" : "+"}
-              {Number(tx.amount).toFixed(2)} {currency}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
 function formatRelative(dateStr: string): string {
   const d = new Date(dateStr);

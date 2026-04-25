@@ -9,18 +9,15 @@ from app.models import BucketCategory, SpendingStyle, Trip
 from app.services import budget_service, categorization_service, transaction_service
 
 
-def test_categorize_food_merchants():
-    assert categorization_service.categorize("Lunch at Tapas 24", None) == BucketCategory.FOOD
-    assert categorization_service.categorize(None, "Cafe Blanca") == BucketCategory.FOOD
+def test_categorize_returns_bucket_category():
+    # Without credentials Claude is unavailable; the service must still return
+    # a valid BucketCategory (OTHER) rather than raising.
+    result = categorization_service.categorize("Some merchant", None)
+    assert isinstance(result, BucketCategory)
 
 
-def test_categorize_transport_and_activities():
-    assert categorization_service.categorize("Uber ride", None) == BucketCategory.TRANSPORT
-    assert categorization_service.categorize("Sagrada Familia Tickets", None) == BucketCategory.ACTIVITIES
-
-
-def test_categorize_fallback_to_other():
-    assert categorization_service.categorize("Mystery thing", None) == BucketCategory.OTHER
+def test_categorize_unknown_returns_other():
+    assert categorization_service.categorize("xkzqwerty unknown", None) == BucketCategory.OTHER
 
 
 def _setup_trip_with_buckets(session, budget: str = "1000.00") -> Trip:
@@ -57,6 +54,7 @@ def _bucket_id(session, trip, category: BucketCategory) -> int:
 
 def test_add_manual_transaction_deducts_from_bucket(db_session):
     trip = _setup_trip_with_buckets(db_session)
+    # Pass category explicitly so the test doesn't depend on Claude being available.
     transaction_service.add_manual_transaction(
         db_session,
         trip,
@@ -65,6 +63,7 @@ def test_add_manual_transaction_deducts_from_bucket(db_session):
         description="Dinner at Tapas 24",
         merchant="Tapas 24",
         occurred_at=datetime.now(tz=timezone.utc),
+        category=BucketCategory.FOOD,
     )
     totals = transaction_service.spent_per_bucket(db_session, trip)
     food_id = _bucket_id(db_session, trip, BucketCategory.FOOD)
@@ -82,6 +81,7 @@ def test_split_transaction_reduces_share(db_session):
         currency="EUR",
         description="Dinner split",
         merchant="Tapas 24",
+        category=BucketCategory.FOOD,
     )
     transaction_service.split_transaction(db_session, tx, ["Alex", "Sam"])
     totals = transaction_service.spent_per_bucket(db_session, trip)

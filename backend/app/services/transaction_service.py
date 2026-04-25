@@ -99,6 +99,69 @@ def ingest_from_bunq(
     return created
 
 
+def simulate_one_incoming(session: Session, trip: Trip) -> Transaction:
+    """Simulate a single bunq payment arriving right now."""
+    import uuid as _uuid
+
+    # (merchant_name, low, high, category)
+    _POOL: list[tuple[str, float, float, BucketCategory]] = [
+        ("Tapas 24", 12, 48, BucketCategory.FOOD),
+        ("Café de l'Acadèmia", 18, 55, BucketCategory.FOOD),
+        ("La Paradeta", 22, 60, BucketCategory.FOOD),
+        ("Gelato Giovanni", 3, 9, BucketCategory.FOOD),
+        ("Consum", 8, 35, BucketCategory.FOOD),
+        ("Lidl Sant Antoni", 10, 40, BucketCategory.FOOD),
+        ("Uber BCN", 8, 22, BucketCategory.TRANSPORT),
+        ("TMB Metro", 2.40, 2.40, BucketCategory.TRANSPORT),
+        ("Barcelona Taxi", 10, 30, BucketCategory.TRANSPORT),
+        ("Bicing", 2, 6, BucketCategory.TRANSPORT),
+        ("Sagrada Família Tickets", 26, 36, BucketCategory.ACTIVITIES),
+        ("Museu Picasso", 12, 14, BucketCategory.ACTIVITIES),
+        ("Park Güell", 10, 10, BucketCategory.ACTIVITIES),
+        ("Flamenco Cordobes", 45, 75, BucketCategory.ACTIVITIES),
+        ("Zara Passeig de Gràcia", 25, 90, BucketCategory.SHOPPING),
+        ("Decathlon Glòries", 20, 90, BucketCategory.SHOPPING),
+        ("Fnac Triangle", 15, 80, BucketCategory.SHOPPING),
+        ("Farmàcia Clot", 12, 45, BucketCategory.EMERGENCY),
+        # intentionally other — misc spend that doesn't fit a category
+        ("CaixaBank ATM", 20, 100, BucketCategory.OTHER),
+        ("Vodafone ES Roaming", 5, 15, BucketCategory.OTHER),
+        ("Correos", 3, 8, BucketCategory.OTHER),
+    ]
+
+    rng = random.Random()
+    merchant_name, low, high, category = rng.choice(_POOL)
+    amount = Decimal(f"{rng.uniform(low, high):.2f}")
+
+    buckets = session.exec(select(Bucket).where(Bucket.trip_id == trip.id)).all()
+    if not buckets:
+        raise ValueError("trip has no buckets — build buckets first")
+
+    bucket_map: dict[BucketCategory, Bucket] = {}
+    for b in buckets:
+        if b.category not in bucket_map:
+            bucket_map[b.category] = b
+
+    bucket = bucket_map.get(category) or bucket_map.get(BucketCategory.OTHER)
+
+    tx = Transaction(
+        trip_id=trip.id,  # type: ignore[arg-type]
+        bucket_id=bucket.id if bucket else None,
+        amount=-amount,
+        currency=trip.currency,
+        description=merchant_name,
+        merchant_name=merchant_name,
+        occurred_at=datetime.now(tz=timezone.utc),
+        category=category,
+        source=TransactionSource.BUNQ,
+        bunq_payment_id=-(abs(hash(_uuid.uuid4())) % (10 ** 9)),
+        counterparty_iban_masked=f"NL{rng.randint(10,99)}BUNQ{rng.randint(1000,9999)}",
+    )
+    session.add(tx)
+    session.flush()
+    return tx
+
+
 def simulate_transactions(
     session: Session,
     trip: Trip,
@@ -214,7 +277,8 @@ def add_manual_transaction(
     occurred_at: datetime | None = None,
     category: BucketCategory | None = None,
 ) -> Transaction:
-    category = category or categorization_service.categorize(description, merchant)
+    if category is None:
+        category = categorization_service.categorize(description, merchant)
     buckets = _bucket_index(session, trip.id)  # type: ignore[arg-type]
     bucket = buckets.get(category)
     tx = Transaction(

@@ -85,6 +85,21 @@ export function syncTransactions(tripId: number, opts: { limit?: number; simulat
   });
 }
 
+export function simulateIncoming(tripId: number) {
+  return apiPost<Transaction>(`/api/trips/${tripId}/transactions/incoming`, {});
+}
+
+export function updateTransactionCategory(
+  tripId: number,
+  transactionId: number,
+  category: string,
+) {
+  return apiPatch<Transaction>(
+    `/api/trips/${tripId}/transactions/${transactionId}/category`,
+    { category },
+  );
+}
+
 export function splitTransaction(tripId: number, transactionId: number, names: string[]) {
   return apiPost<Transaction>(`/api/trips/${tripId}/transactions/split`, {
     transaction_id: transactionId,

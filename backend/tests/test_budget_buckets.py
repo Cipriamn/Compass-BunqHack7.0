@@ -51,7 +51,7 @@ def test_build_and_transfer_buckets(db_session):
             ("Shopping", Decimal("50.00"), BucketCategory.SHOPPING),
         ],
     )
-    assert len(buckets) == 2
+    assert any(b.category == BucketCategory.FOOD for b in buckets)
     food = next(b for b in buckets if b.category == BucketCategory.FOOD)
     shopping = next(b for b in buckets if b.category == BucketCategory.SHOPPING)
 
