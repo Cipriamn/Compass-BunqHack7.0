@@ -31,6 +31,11 @@ interface TripStoreState {
   /** Travel-detection banner dismiss flag. */
   travelBannerDismissed: boolean;
   dismissTravelBanner: () => void;
+
+  /** Set by the sidebar "+ New Trip" button; cleared by HomePage after it opens the modal. */
+  newTripRequested: boolean;
+  requestNewTrip: () => void;
+  clearNewTripRequest: () => void;
 }
 
 export const useTripStore = create<TripStoreState>((set) => ({
@@ -48,4 +53,8 @@ export const useTripStore = create<TripStoreState>((set) => ({
 
   travelBannerDismissed: false,
   dismissTravelBanner: () => set({ travelBannerDismissed: true }),
+
+  newTripRequested: false,
+  requestNewTrip: () => set({ newTripRequested: true }),
+  clearNewTripRequest: () => set({ newTripRequested: false }),
 }));

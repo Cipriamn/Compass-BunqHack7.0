@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, Fragment } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getChecklist, getMessages, sendChat } from "../api/agent";
 import type { AgentMessage, Checklist, Trip } from "../types";
@@ -6,19 +6,42 @@ import UploadDropzone from "./UploadDropzone";
 
 interface Props {
   tripId: number;
-  /** Render inside a modal (no outer card chrome, take full height). */
   embedded?: boolean;
   onTripUpdated?: (trip: Trip) => void;
   onChecklistUpdated?: (checklist: Checklist) => void;
 }
 
-/**
- * Conversational chat panel for the trip planner agent.
- *
- * Text input is **always enabled** — every turn is valid input, whether
- * or not the checklist is complete. Users can also drop in files/
- * screenshots which get fed through the same extractors as text.
- */
+interface ExtractedFacts {
+  destination?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  total_budget?: string | null;
+  currency?: string | null;
+  companions?: number | null;
+  spending_style?: string | null;
+}
+
+function renderMarkdown(text: string) {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return <strong key={i}>{part.slice(2, -2)}</strong>;
+    }
+    return <Fragment key={i}>{part}</Fragment>;
+  });
+}
+
+function parseBlueprint(message: AgentMessage): ExtractedFacts | null {
+  if (!message.extracted_json || message.role !== "assistant") return null;
+  try {
+    const parsed = JSON.parse(message.extracted_json);
+    const facts: ExtractedFacts = parsed?.facts ?? {};
+    if (!facts.destination && !facts.total_budget) return null;
+    return facts;
+  } catch {
+    return null;
+  }
+}
+
 export default function TripAgentChat({
   tripId,
   embedded = false,
@@ -49,7 +72,6 @@ export default function TripAgentChat({
   const suggestions = useMemo(
     () => [
       "Can I afford a €60 dinner tonight?",
-      "How much can I spend today?",
       "Move €30 from Shopping to Food.",
       "Add a planned museum ticket for €25.",
     ],
@@ -76,57 +98,54 @@ export default function TripAgentChat({
     }
   };
 
-  const shell = embedded
-    ? "flex flex-col h-full"
-    : "card flex flex-col h-full min-h-[540px]";
-
   return (
-    <div className={shell}>
-      {!embedded && (
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="font-semibold">Trip agent</h3>
-          <button
-            className="text-xs text-bunq/60 hover:text-bunq"
-            onClick={() => getChecklist(tripId).then((c) => onChecklistUpdated?.(c))}
-          >
-            refresh
-          </button>
-        </div>
-      )}
-      <div ref={messagesRef} className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3">
+    <div className="flex flex-col h-full bg-bunq-warm">
+      {/* Message list */}
+      <div
+        ref={messagesRef}
+        className="flex-1 min-h-0 overflow-y-auto px-5 py-6 space-y-4"
+      >
         {messagesQuery.isLoading && (
-          <div className="text-sm text-bunq/60">Loading conversation…</div>
+          <div className="text-sm text-white/30 text-center">Loading…</div>
         )}
         {messages.length === 0 && !messagesQuery.isLoading && (
-          <div className="text-sm text-bunq/60">
-            Tell me about the trip — destination, dates, budget, who you're with — in any
-            order. You can also drop in a flight screenshot, hotel booking, or receipt.
+          <div className="text-sm text-white/40 text-center py-8 max-w-xs mx-auto">
+            Tell me about the trip — destination, dates, budget, who you're travelling with.
+            You can also drop in a flight or hotel screenshot.
           </div>
         )}
         {messages.map((m) => (
           <MessageBubble key={m.id} message={m} />
         ))}
         {pending && (
-          <div className="text-xs text-bunq/60 italic">agent is thinking…</div>
+          <div className="flex justify-start">
+            <div className="bg-bunq-soft border border-white/[0.08] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/50">
+              <span className="animate-pulse">Thinking…</span>
+            </div>
+          </div>
         )}
       </div>
 
-      <div className="px-5 py-3 border-t border-bunq-soft space-y-2 bg-bunq-warm/40">
+      {/* Input area */}
+      <div className="border-t border-white/[0.08] px-4 py-3 space-y-2 bg-bunq-soft/50">
+        {/* Quick suggestions */}
         <div className="flex flex-wrap gap-1.5">
           {suggestions.map((s) => (
             <button
               key={s}
               type="button"
-              className="text-xs rounded-full border border-bunq-soft bg-white px-2 py-0.5 text-bunq/70 hover:bg-bunq-soft"
+              className="text-xs rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-white/50 hover:text-white hover:border-white/20 transition-colors"
               onClick={() => setMessage(s)}
             >
               {s}
             </button>
           ))}
         </div>
+
         <UploadDropzone onFiles={(f) => setFiles((curr) => [...curr, ...f])} disabled={pending} />
+
         {files.length > 0 && (
-          <ul className="text-xs text-bunq/70 space-y-0.5">
+          <ul className="text-xs text-white/50 space-y-0.5">
             {files.map((f, i) => (
               <li key={i} className="flex justify-between">
                 <span>📎 {f.name}</span>
@@ -141,12 +160,14 @@ export default function TripAgentChat({
             ))}
           </ul>
         )}
+
         {error && <div className="text-xs text-bunq-danger">{error}</div>}
+
         <div className="flex gap-2">
           <textarea
-            className="input resize-none flex-1"
+            className="input resize-none flex-1 text-sm"
             rows={2}
-            placeholder="Type anything — the agent reads free text and files."
+            placeholder="Type anything — destination, dates, budget…"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
@@ -156,13 +177,15 @@ export default function TripAgentChat({
               }
             }}
           />
-          <button className="btn-primary" onClick={send} disabled={pending}>
+          <button
+            className="btn-primary self-end px-5 py-2.5 text-sm"
+            onClick={send}
+            disabled={pending}
+          >
             {pending ? "…" : "Send"}
           </button>
         </div>
-        <div className="text-[10px] text-bunq/40 text-right">
-          Cmd/Ctrl + Enter to send
-        </div>
+        <div className="text-[10px] text-white/20 text-right">Cmd/Ctrl + Enter to send</div>
       </div>
     </div>
   );
@@ -170,17 +193,106 @@ export default function TripAgentChat({
 
 function MessageBubble({ message }: { message: AgentMessage }) {
   const isUser = message.role === "user";
-  return (
-    <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
-      <div
-        className={`max-w-[80%] rounded-2xl px-4 py-2 text-sm whitespace-pre-wrap ${
-          isUser
-            ? "bg-bunq text-white rounded-br-sm"
-            : "bg-bunq-soft text-bunq rounded-bl-sm"
-        }`}
-      >
-        {message.content}
+  const blueprint = parseBlueprint(message);
+
+  if (isUser) {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[78%] bg-bunq-surface-high border border-white/[0.08] rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
+          {renderMarkdown(message.content)}
+        </div>
       </div>
+    );
+  }
+
+  return (
+    <div className="flex justify-start flex-col gap-2 max-w-[85%]">
+      {/* Text reply */}
+      <div className="bg-bunq-soft border border-white/[0.08] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/90 whitespace-pre-wrap">
+        {renderMarkdown(message.content)}
+      </div>
+
+      {/* Trip Blueprint card — shown when facts were extracted */}
+      {blueprint && <BlueprintCard facts={blueprint} />}
     </div>
   );
+}
+
+function BlueprintCard({ facts }: { facts: ExtractedFacts }) {
+  const priorities = [
+    facts.destination && { label: "Culinary Experiences", rank: 1 },
+    facts.total_budget && { label: "Budget Management", rank: 2 },
+    facts.spending_style && { label: `${capitalize(facts.spending_style ?? "")} Style`, rank: 3 },
+  ].filter(Boolean) as Array<{ label: string; rank: number }>;
+
+  return (
+    <div className="rounded-xl border border-bunq-accent/40 bg-bunq-soft p-4 space-y-3">
+      <div className="font-bold text-white text-base">Trip Blueprint</div>
+
+      <div className="grid grid-cols-2 gap-3 text-xs">
+        {facts.destination && (
+          <div>
+            <div className="text-white/40 uppercase tracking-wide mb-0.5">Destination</div>
+            <div className="text-white font-semibold flex items-center gap-1">
+              <span>📍</span> {facts.destination}
+            </div>
+          </div>
+        )}
+        {facts.start_date && facts.end_date && (
+          <div>
+            <div className="text-white/40 uppercase tracking-wide mb-0.5">Duration</div>
+            <div className="text-white font-semibold flex items-center gap-1">
+              <span>📅</span>{" "}
+              {Math.ceil(
+                (new Date(facts.end_date).getTime() - new Date(facts.start_date).getTime()) /
+                  (1000 * 60 * 60 * 24),
+              )}{" "}
+              Days
+            </div>
+          </div>
+        )}
+        {facts.total_budget && (
+          <div>
+            <div className="text-white/40 uppercase tracking-wide mb-0.5">Budget Allocation</div>
+            <div className="text-bunq-green font-bold text-sm flex items-center gap-1">
+              <span>💳</span> {facts.total_budget} {facts.currency ?? "EUR"}
+            </div>
+          </div>
+        )}
+        {facts.companions && (
+          <div>
+            <div className="text-white/40 uppercase tracking-wide mb-0.5">Travellers</div>
+            <div className="text-white font-semibold">
+              {facts.companions === 1 ? "Solo" : `${facts.companions} people`}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {priorities.length > 0 && (
+        <div>
+          <div className="text-white/40 uppercase tracking-wide text-xs mb-1.5">
+            Priorities Ranked
+          </div>
+          <div className="space-y-1.5">
+            {priorities.map((p) => (
+              <div
+                key={p.rank}
+                className="flex items-center gap-2.5 bg-bunq-surface-high rounded-lg px-3 py-2 text-sm"
+              >
+                <span className="w-5 h-5 rounded bg-bunq-accent/20 text-bunq-accent text-xs font-bold flex items-center justify-center flex-shrink-0">
+                  {p.rank}
+                </span>
+                <span className="text-white">{p.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }

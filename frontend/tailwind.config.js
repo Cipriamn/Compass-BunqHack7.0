@@ -5,12 +5,16 @@ export default {
     extend: {
       colors: {
         bunq: {
-          DEFAULT: "#0e1b39",
-          accent: "#17d3a2",
-          warm: "#f3f5fb",
-          soft: "#eff2fb",
-          danger: "#ef4444",
-          amber: "#f59e0b",
+          DEFAULT: "#FFFFFF",
+          accent: "#FF6A00",
+          warm: "#000000",
+          soft: "#1C1C1E",
+          "surface-high": "#2A2A2C",
+          danger: "#FF3B30",
+          amber: "#FFBB00",
+          blue: "#438FFF",
+          purple: "#9D50BB",
+          green: "#40BF4A",
         },
       },
       fontFamily: {
@@ -25,7 +29,7 @@ export default {
         ],
       },
       boxShadow: {
-        card: "0 8px 24px -12px rgba(14, 27, 57, 0.15)",
+        card: "0 1px 0 0 rgba(255,255,255,0.06)",
       },
     },
   },

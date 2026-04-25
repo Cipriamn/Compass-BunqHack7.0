@@ -10,6 +10,22 @@ from ..services import trip_service
 from ._common import err, ok, open_session, require_trip
 
 
+def update_trip_notes(trip_id: int, notes: str) -> dict[str, Any]:
+    """Write or replace the agent's freeform notes about this trip.
+
+    Notes should be destination-aware prose: where the user is going,
+    when, budget breakdown by category, travel style, and anything else
+    worth remembering across turns.
+    """
+    with open_session() as session:
+        trip = require_trip(session, trip_id)
+        if not trip:
+            return err("not_found", f"trip {trip_id} not found")
+        from ..agent.memory import save_notes
+        save_notes(session, trip, notes.strip())
+        return ok({"trip_id": trip_id, "notes_length": len(notes)})
+
+
 def trip_update(trip_id: int, **fields: Any) -> dict[str, Any]:
     """Apply a partial update to a trip. Only known fields are used."""
     with open_session() as session:

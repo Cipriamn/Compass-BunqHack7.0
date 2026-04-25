@@ -27,7 +27,7 @@ from ..models import BucketCategory, Trip
 from ..schemas import Checklist
 from ..services import trip_service
 from ..tools import budget_tools, transaction_tools, trip_tools
-from . import agent_state, checklist as cl, extractors, prompts
+from . import agent_state, checklist as cl, extractors, memory as mem, prompts
 
 
 _AFFORD_RE = re.compile(
@@ -99,6 +99,10 @@ class PlannerAgent:
         facts = extractors.extract_from_text(combined, today=today)
         actions.extend(self._apply_extractions(session, trip, facts, checklist))
         session.refresh(trip)
+        # Auto-update trip notes from structured state after every extraction.
+        brief = mem.build_brief(session, trip)
+        notes = mem.auto_generate_notes(brief)
+        mem.save_notes(session, trip, notes)
         reply = self._compose_reply(session, trip, facts, checklist, actions)
         checklist = agent_state.save_checklist(session, trip, checklist)
         return AgentTurn(reply=reply, actions=actions, checklist=checklist, extracted=facts)
@@ -292,26 +296,54 @@ class PlannerAgent:
                 "add_planned_expense",
                 transaction_tools.add_planned_expense(
                     trip.id,
-                    title=hint.get("note", "Planned expense")[:120],
+                    title=(hint.get("title") or hint.get("note") or "Planned expense")[:120],
                     amount=hint["amount"],
-                    category=_guess_category_from_hint(hint.get("note")),
+                    category=hint.get("category") or _guess_category_from_hint(hint.get("note")),
                     currency=hint.get("currency") or trip.currency,
+                    note=hint.get("note"),
                 ),
             )
             cl.set_item(checklist, cl.ITEM_PLANNED_EXPENSES, value=f"+{hint['amount']} {hint.get('currency') or trip.currency}")
 
-        if facts.paid_expense_hint and facts.paid_expense_hint.get("amount"):
-            hint = facts.paid_expense_hint
+        for hint in facts.paid_transaction_hints or []:
+            if not hint.get("amount"):
+                continue
+            amount = str(hint["amount"]).strip()
+            if not amount.startswith("-"):
+                amount = f"-{amount}"
             self._run(
                 actions,
-                "add_planned_expense",
-                transaction_tools.add_planned_expense(
+                "add_manual_transaction",
+                transaction_tools.add_manual_transaction(
                     trip.id,
-                    title=(hint.get("note") or "Already paid")[:120],
-                    amount=hint["amount"],
-                    category=_guess_category_from_hint(hint.get("note")),
+                    amount=amount,
+                    description=hint.get("title") or "Paid expense",
+                    merchant=hint.get("title"),
+                    category=hint.get("category") or _guess_category_from_hint(hint.get("note")),
                     currency=hint.get("currency") or trip.currency,
-                    is_paid=True,
+                ),
+            )
+            cl.set_item(
+                checklist,
+                cl.ITEM_PAID_EXPENSES,
+                value=f"{hint['amount']} {hint.get('currency') or trip.currency} (paid)",
+            )
+
+        if facts.paid_expense_hint and facts.paid_expense_hint.get("amount"):
+            hint = facts.paid_expense_hint
+            amount = str(hint["amount"]).strip()
+            if not amount.startswith("-"):
+                amount = f"-{amount}"
+            self._run(
+                actions,
+                "add_manual_transaction",
+                transaction_tools.add_manual_transaction(
+                    trip.id,
+                    amount=amount,
+                    description=(hint.get("title") or hint.get("note") or "Already paid")[:120],
+                    merchant=hint.get("title"),
+                    category=hint.get("category") or _guess_category_from_hint(hint.get("note")),
+                    currency=hint.get("currency") or trip.currency,
                 ),
             )
             cl.set_item(
@@ -322,8 +354,8 @@ class PlannerAgent:
         # effects into this session before checking whether to build
         # buckets (``trip.total_budget`` is otherwise stale).
         session.refresh(trip)
-        if cl.all_answered(checklist) and trip.total_budget is not None and not trip.buckets:
-            result = budget_tools.build_buckets(trip.id)
+        if trip.total_budget is not None and not trip.buckets:
+            result = budget_tools.build_buckets(trip.id, overrides=facts.bucket_allocations_hint)
             self._run(actions, "build_buckets", result)
             session.refresh(trip)
 
@@ -403,7 +435,9 @@ def _acknowledge(
         pieces.append(f"destination: {facts.destination}")
     if facts.start_date and facts.end_date:
         pieces.append(f"dates: {facts.start_date.isoformat()} → {facts.end_date.isoformat()}")
-    if facts.total_budget is not None:
+    if facts.total_budget is not None and any(
+        a.get("tool") == "trip_set_budget" for a in actions
+    ):
         pieces.append(
             f"budget: {facts.total_budget} {facts.currency or trip.currency}"
         )
@@ -440,6 +474,11 @@ def get_planner_agent():
     if _agent_singleton is not None:
         return _agent_singleton
     settings = get_settings()
+    logger.info(
+        "get_planner_agent: AGENT_PROVIDER=%r has_anthropic_key=%s",
+        settings.agent_provider.value,
+        settings.has_anthropic_credentials(),
+    )
     if (
         settings.agent_provider == AgentProvider.ANTHROPIC
         and settings.has_anthropic_credentials()
@@ -459,6 +498,7 @@ def get_planner_agent():
         logger.warning(
             "AGENT_PROVIDER=anthropic but ANTHROPIC_API_KEY is empty — using rule-based agent."
         )
+    logger.info("Using rule-based PlannerAgent.")
     _agent_singleton = PlannerAgent()
     return _agent_singleton
 

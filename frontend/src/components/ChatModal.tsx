@@ -1,5 +1,5 @@
+import { useEffect } from "react";
 import type { Checklist, Trip } from "../types";
-import Modal from "./Modal";
 import TripAgentChat from "./TripAgentChat";
 
 interface Props {
@@ -17,14 +17,55 @@ export default function ChatModal({
   onTripUpdated,
   onChecklistUpdated,
 }: Props) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
   return (
-    <Modal open={open} onClose={onClose} title="Trip agent">
-      <TripAgentChat
-        tripId={tripId}
-        embedded
-        onTripUpdated={onTripUpdated}
-        onChecklistUpdated={onChecklistUpdated}
-      />
-    </Modal>
+    <div className="fixed inset-0 z-50 flex flex-col bg-bunq-warm">
+      {/* Header bar */}
+      <div className="flex items-center justify-between px-5 py-3 border-b border-white/[0.08]">
+        <div className="flex items-center gap-2">
+          <span className="w-7 h-7 rounded-lg bg-bunq-accent flex items-center justify-center text-white text-xs font-bold">
+            C
+          </span>
+          <span className="font-bold tracking-wider text-white text-sm">COMPASS</span>
+        </div>
+        <button
+          onClick={onClose}
+          className="text-white/40 hover:text-white transition-colors"
+          aria-label="Close"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      {/* Chat takes the rest */}
+      <div className="flex-1 min-h-0">
+        <TripAgentChat
+          tripId={tripId}
+          embedded
+          onTripUpdated={onTripUpdated}
+          onChecklistUpdated={onChecklistUpdated}
+        />
+      </div>
+
+      {/* Rainbow signature bar */}
+      <div className="rainbow-bar" />
+    </div>
   );
 }

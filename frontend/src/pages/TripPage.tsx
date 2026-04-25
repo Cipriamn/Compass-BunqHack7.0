@@ -48,7 +48,7 @@ export default function TripPage({ tripId }: Props) {
   const checklist = checklistQuery.data ?? { items: [] };
 
   return (
-    <div className="space-y-6 pb-20">
+    <div className="pb-20">
       <ChecklistPanel checklist={checklist} />
       <TripDashboard tripId={tripId} />
       <ChatFab onClick={openChat} />

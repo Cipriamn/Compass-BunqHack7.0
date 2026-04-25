@@ -40,7 +40,7 @@ export default function TripCreation({
   return (
     <div className="space-y-4">
       <div>
-        <label className="text-sm font-medium">Trip name</label>
+        <label className="text-sm font-medium text-white/80">Trip name</label>
         <input
           className="input mt-1"
           placeholder="Barcelona 2026"
@@ -50,14 +50,14 @@ export default function TripCreation({
         />
       </div>
       <div>
-        <label className="text-sm font-medium">Destination (optional)</label>
+        <label className="text-sm font-medium text-white/80">Destination (optional)</label>
         <input
           className="input mt-1"
           placeholder="Barcelona"
           value={destination}
           onChange={(e) => setDestination(e.target.value)}
         />
-        <p className="text-xs text-bunq/60 mt-1">
+        <p className="text-xs text-white/40 mt-1">
           Skip this if you like — the agent pops up next and asks in the chat.
         </p>
       </div>

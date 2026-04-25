@@ -51,8 +51,18 @@
 
 ## Quick start (local)
 
-Requirements: **Python 3.11+**, **Node 20+**. No credentials required —
+Requirements: **Python 3.11+**, **Node 20+**, **Tesseract OCR installed locally**.
+No credentials required —
 the app runs end-to-end against the mock bunq client by default.
+
+On macOS:
+
+```bash
+brew install tesseract
+```
+
+Without the local `tesseract` binary, PDF parsing still works, but
+image/receipt OCR will not extract text.
 
 ```bash
 # Backend (terminal 1, from repo root)

@@ -1,11 +1,12 @@
 """Multimodal upload ingest.
 
 Text extraction strategy:
-    * PDF → try PyMuPDF (``fitz``) if available, else fall back to
-      bytes-to-ascii heuristics (good enough to catch EUR amounts in many
-      invoices/itineraries).
-    * Image → if Pillow is installed, peek at EXIF description/keywords;
-      otherwise rely on the filename.
+    * PDF → extract embedded text with PyMuPDF (``fitz``); if parsing
+      fails we fall back to bytes-to-ascii heuristics (good enough to
+      catch EUR amounts in many invoices/itineraries).
+    * Image → load via Pillow and extract basic metadata (dimensions,
+      format, textual metadata / EXIF), then run OCR via Tesseract when
+      available.
     * Text/CSV/JSON → read as UTF-8.
     * Everything else → return filename-based hints only.
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -57,7 +59,7 @@ def extract(path: Path, *, mime: str | None, original_filename: str) -> Extracte
         elif mime_lower in PDF_MIMES or suffix == ".pdf":
             text_chunks.append(_read_pdf(path))
         elif mime_lower in IMAGE_MIMES or suffix in {".png", ".jpg", ".jpeg", ".webp"}:
-            text_chunks.append(_read_image_meta(path))
+            text_chunks.append(_read_image(path))
         else:
             logger.debug("Unknown mime %s for %s — filename-only.", mime, original_filename)
     except Exception as exc:  # pragma: no cover — extraction is best-effort
@@ -76,9 +78,6 @@ def _read_text(path: Path) -> str:
 def _read_pdf(path: Path) -> str:
     try:
         import fitz  # type: ignore
-    except ImportError:
-        return _read_bytes_heuristic(path)
-    try:
         with fitz.open(str(path)) as doc:
             return "\n".join(page.get_text() for page in doc)[:20_000]
     except Exception:
@@ -94,18 +93,61 @@ def _read_bytes_heuristic(path: Path) -> str:
     return re.sub(rb"[^\x20-\x7E\n]+", b" ", raw).decode("ascii", errors="ignore")
 
 
-def _read_image_meta(path: Path) -> str:
-    try:
-        from PIL import Image  # type: ignore
-    except ImportError:
-        return ""
+def _read_image(path: Path) -> str:
+    from PIL import Image, ImageOps  # type: ignore
+
     try:
         with Image.open(str(path)) as img:
+            image_format = img.format or "unknown"
+            img = ImageOps.exif_transpose(img)
+            chunks: list[str] = [
+                f"image format {image_format}",
+                f"image size {img.width}x{img.height}",
+                f"image mode {img.mode}",
+            ]
+
             info = img.info or {}
-            metadata = " ".join(str(v) for v in info.values() if isinstance(v, (str, bytes)))
-            return metadata
+            for key, value in info.items():
+                if isinstance(value, bytes):
+                    try:
+                        decoded = value.decode("utf-8", errors="ignore").strip()
+                    except Exception:
+                        decoded = ""
+                    if decoded:
+                        chunks.append(f"{key}: {decoded}")
+                elif isinstance(value, str) and value.strip():
+                    chunks.append(f"{key}: {value.strip()}")
+
+            exif = getattr(img, "getexif", lambda: None)()
+            if exif:
+                for _, value in exif.items():
+                    if isinstance(value, str) and value.strip():
+                        chunks.append(value.strip())
+
+            ocr_text = _ocr_image(img)
+            if ocr_text:
+                chunks.append(ocr_text)
+
+            return "\n".join(chunks)
     except Exception:
         return ""
+
+
+def _ocr_image(img) -> str:
+    if shutil.which("tesseract") is None:
+        return ""
+
+    try:
+        import pytesseract  # type: ignore
+    except ImportError:
+        return ""
+
+    try:
+        grayscale = img.convert("L")
+        text = pytesseract.image_to_string(grayscale)
+    except Exception:
+        return ""
+    return text.strip()
 
 
 def _guess_kind(filename: str, text: str) -> str:

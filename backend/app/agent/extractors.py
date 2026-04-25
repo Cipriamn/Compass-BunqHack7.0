@@ -12,7 +12,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from ..models import SpendingStyle
+from ..models import BucketCategory, SpendingStyle
 
 
 # Month names (English only for the hackathon — plenty for demos).
@@ -41,6 +41,18 @@ _AMOUNT_RE = re.compile(
         \d+(?:[.,]\d{1,2})?                             # plain integer or decimal
     )
     \s?(?P<currency2>€|\$|£|usd|eur|gbp|euros?|dollars?)?   # optional suffix token
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+
+# Matches "N [currency?] to/for/on [word]" — signals a per-category allocation.
+# Used to sum multiple category amounts into a total budget.
+_ALLOC_RE = re.compile(
+    r"""
+    (?:€|\$|£)?                                          # optional prefix symbol
+    (?P<value>\d+(?:[.,]\d+)?)                           # numeric amount
+    \s*(?:€|\$|£|usd|eur|gbp|euros?|dollars?)?          # optional suffix currency
+    \s+(?:to|for|on)\s+\w+                              # "to hotels", "for food", etc.
     """,
     re.IGNORECASE | re.VERBOSE,
 )
@@ -86,6 +98,64 @@ _CURRENCY_NORMALISE = {
     "euro": "EUR", "euros": "EUR",
 }
 
+_LINE_ITEM_RE = re.compile(
+    r"^\s*(?P<label>[^:\n]{2,80}):\s*(?P<tail>.+?)\s*$",
+    re.IGNORECASE,
+)
+
+_RECEIPT_MARKERS = (
+    "total a pagar",
+    "subtotal",
+    "iva",
+    "receipt",
+    "tax",
+    "visa",
+    "mastercard",
+    "thank you",
+)
+
+_RECEIPT_MARKER_PATTERNS = [
+    re.compile(r"\btotal a pagar\b", re.IGNORECASE),
+    re.compile(r"\bsubtotal\b", re.IGNORECASE),
+    re.compile(r"\biva\b", re.IGNORECASE),
+    re.compile(r"\breceipt\b", re.IGNORECASE),
+    re.compile(r"\btax\b", re.IGNORECASE),
+    re.compile(r"\bvisa\b", re.IGNORECASE),
+    re.compile(r"\bmastercard\b", re.IGNORECASE),
+    re.compile(r"\bthank you\b", re.IGNORECASE),
+]
+
+_CATEGORY_KEYWORDS: list[tuple[BucketCategory, tuple[str, ...]]] = [
+    (
+        BucketCategory.FOOD,
+        ("food", "drink", "drinks", "restaurant", "dinner", "lunch", "breakfast", "tapas"),
+    ),
+    (
+        BucketCategory.TRANSPORT,
+        ("transport", "flight", "flights", "train", "taxi", "uber", "metro", "bus"),
+    ),
+    (
+        BucketCategory.ACCOMMODATION,
+        ("hotel", "accommodation", "stay", "airbnb", "hostel", "lodging"),
+    ),
+    (
+        BucketCategory.ACTIVITIES,
+        ("activities", "activity", "tickets", "ticket", "museum", "tour", "experience"),
+    ),
+    (
+        BucketCategory.SHOPPING,
+        ("shopping", "extras", "souvenir", "retail"),
+    ),
+    (
+        BucketCategory.EMERGENCY,
+        ("emergency", "reserve", "buffer"),
+    ),
+    (
+        BucketCategory.OTHER,
+        ("other", "misc", "miscellaneous"),
+    ),
+]
+
 
 @dataclass
 class ExtractedFacts:
@@ -98,6 +168,8 @@ class ExtractedFacts:
     companions_note: str | None = None
     spending_style: SpendingStyle | None = None
     emergency_buffer_pct: int | None = None
+    bucket_allocations_hint: list[dict[str, Any]] | None = None
+    paid_transaction_hints: list[dict[str, Any]] | None = None
     planned_expense_hint: dict[str, Any] | None = None
     paid_expense_hint: dict[str, Any] | None = None
 
@@ -126,8 +198,14 @@ def extract_from_text(text: str, *, today: date | None = None) -> ExtractedFacts
         facts.companions_note = note
     facts.spending_style = _extract_spending_style(lowered)
     facts.emergency_buffer_pct = _extract_emergency_buffer(lowered)
-    facts.paid_expense_hint = _extract_paid_expense(text)
-    facts.planned_expense_hint = _extract_planned_expense(text)
+    facts.bucket_allocations_hint = _extract_bucket_allocations(text)
+    facts.paid_transaction_hints = _extract_paid_line_items(text)
+    facts.paid_expense_hint = _extract_paid_expense(
+        text, bucket_allocations_hint=facts.bucket_allocations_hint
+    )
+    facts.planned_expense_hint = _extract_planned_expense(
+        text, bucket_allocations_hint=facts.bucket_allocations_hint
+    )
     return facts
 
 
@@ -139,19 +217,19 @@ def extract_from_text(text: str, *, today: date | None = None) -> ExtractedFacts
 _DEST_PATTERNS = [
     re.compile(
         r"\b(?:to|in|visit(?:ing)?|going to|headed to|heading to|flying to|trip to|travel(?:ling)? to)"
-        r"\s+([A-Z][A-Za-zÀ-ſ]+(?:\s+[A-Z][A-Za-zÀ-ſ]+){0,3})"
+        r"\s+([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})"
     ),
     re.compile(
-        r"\bdestination[:\s-]+([A-Z][A-Za-zÀ-ſ]+(?:\s+[A-Z][A-Za-zÀ-ſ]+){0,3})",
+        r"\bdestination[:\s-]+([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})",
         re.IGNORECASE,
     ),
     # Itinerary arrow: "Amsterdam -> Barcelona", "AMS → BCN", etc.
-    re.compile(r"(?:->|→|—>)\s*([A-Z][A-Za-zÀ-ſ]+(?:\s+[A-Z][A-Za-zÀ-ſ]+){0,3})"),
+    re.compile(r"(?:->|→|—>)\s*([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})"),
     # Travel nouns immediately followed by a place: "flight Barcelona",
     # "hotel Barcelona", "boarding pass Barcelona".
     re.compile(
         r"\b(?:flight|hotel|booking|boarding|itinerary|airbnb|airport|stay(?:ing)?)"
-        r"\s+(?:to\s+|in\s+|at\s+)?([A-Z][A-Za-zÀ-ſ]+(?:\s+[A-Z][A-Za-zÀ-ſ]+){0,3})",
+        r"\s+(?:to\s+|in\s+|at\s+)?([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})",
         re.IGNORECASE,
     ),
 ]
@@ -226,22 +304,50 @@ def _safe_date(*parts: int) -> date | None:
 def _extract_budget(text: str) -> tuple[Decimal | None, str | None]:
     """Pick the most budget-looking amount in the text.
 
-    Strategy: prefer amounts that explicitly have a currency symbol/code
-    next to them; otherwise fall back to the largest plain number in a
-    budget-like context (>= 50). We skip bare 4-digit years (1900–2100)
-    to avoid misreading dates.
+    Strategy:
+    1. If the user provides multiple "N to/for category" amounts (e.g.
+       "100 EUR to hotels and 50 to food"), sum them — that's the total.
+    2. Otherwise prefer amounts with an explicit currency symbol/code.
+    3. Fall back to the largest plain number >= 50 that isn't a year.
+
+    Also skips numbers that look like account IDs (preceded by "account").
     """
+    # --- Phase 1: per-category allocation summing -----------------------
+    alloc_values: list[Decimal] = []
+    for am in _ALLOC_RE.finditer(text):
+        raw = am.group("value")
+        if not raw:
+            continue
+        cleaned = _normalise_amount_text(raw)
+        try:
+            alloc_values.append(Decimal(cleaned))
+        except Exception:
+            continue
+    if len(alloc_values) >= 2:
+        total = sum(alloc_values)
+        if total >= 50:
+            # Pick up any currency token from the text.
+            alloc_currency: str | None = None
+            for am in _AMOUNT_RE.finditer(text):
+                ct = (am.group("currency1") or am.group("currency2") or "").lower().strip()
+                c = _CURRENCY_NORMALISE.get(ct)
+                if c:
+                    alloc_currency = c
+                    break
+            return total, alloc_currency
+
+    # --- Phase 2: normal single-amount extraction -----------------------
     best_with_currency: tuple[Decimal, str] | None = None
     best_plain: Decimal | None = None
     for m in _AMOUNT_RE.finditer(text):
         raw = m.group("value")
         if not raw:
             continue
-        cleaned = (
-            raw.replace(",", ".")
-            if raw.count(",") == 1 and raw.count(".") == 0 and len(raw.split(",")[1]) <= 2
-            else raw.replace(",", "")
-        )
+        # Skip numbers immediately preceded by "account" — likely an ID.
+        ctx_before = text[max(0, m.start() - 25) : m.start()].lower()
+        if re.search(r"\baccount\s*$", ctx_before.rstrip()):
+            continue
+        cleaned = _normalise_amount_text(raw)
         try:
             value = Decimal(cleaned)
         except Exception:
@@ -328,20 +434,44 @@ def _extract_emergency_buffer(lowered: str) -> int | None:
         return None
 
 
-def _extract_paid_expense(text: str) -> dict[str, Any] | None:
+def _extract_paid_expense(
+    text: str, *, bucket_allocations_hint: list[dict[str, Any]] | None = None
+) -> dict[str, Any] | None:
     lowered = text.lower()
-    if "already paid" not in lowered and "prepaid" not in lowered and "already booked" not in lowered:
+    is_explicit_paid = (
+        "already paid" in lowered or "prepaid" in lowered or "already booked" in lowered
+    )
+    is_receipt = _has_receipt_markers(text)
+    if bucket_allocations_hint and not is_receipt:
+        return None
+    if not is_explicit_paid and not is_receipt:
         return None
     value, currency = _extract_budget(text)
+    title = None
+    if is_receipt:
+        merchant = _extract_receipt_merchant(text)
+        title = f"Receipt from {merchant}" if merchant else "Receipt"
+    category = _categorize_text(text)
+    if is_receipt and category == BucketCategory.OTHER.value:
+        category = BucketCategory.FOOD.value
     return {
-        "note": text.strip()[:140],
+        "title": title,
+        "note": text.strip()[:280],
         "amount": str(value) if value else None,
         "currency": currency,
+        "category": category,
     }
 
 
-def _extract_planned_expense(text: str) -> dict[str, Any] | None:
+def _extract_planned_expense(
+    text: str, *, bucket_allocations_hint: list[dict[str, Any]] | None = None
+) -> dict[str, Any] | None:
     lowered = text.lower()
+    if bucket_allocations_hint:
+        return None
+    # "allocate X to Y" is budget-setting, not a planned expense.
+    if "allocat" in lowered:
+        return None
     markers = ("planned", "plan to", "want to", "would like to", "tickets for", "museum")
     if not any(m in lowered for m in markers):
         return None
@@ -353,3 +483,124 @@ def _extract_planned_expense(text: str) -> dict[str, Any] | None:
         "amount": str(value),
         "currency": currency,
     }
+
+
+def _extract_bucket_allocations(text: str) -> list[dict[str, Any]] | None:
+    allocations: list[dict[str, Any]] = []
+    seen: set[BucketCategory] = set()
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = _LINE_ITEM_RE.match(line)
+        if not match:
+            continue
+        label = match.group("label").strip()
+        tail = match.group("tail").strip()
+        category = _bucket_category_for_label(label)
+        if category is None or category in seen:
+            continue
+        amount, _currency = _extract_budget(tail)
+        if amount is None:
+            continue
+        allocations.append(
+            {
+                "category": category.value,
+                "allocated": str(amount),
+                "name": _bucket_name_for(category, label),
+            }
+        )
+        seen.add(category)
+    return allocations or None
+
+
+def _extract_paid_line_items(text: str) -> list[dict[str, Any]] | None:
+    hints: list[dict[str, Any]] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = _LINE_ITEM_RE.match(line)
+        if not match:
+            continue
+        label = match.group("label").strip()
+        lowered = label.lower()
+        if not any(marker in lowered for marker in ("already booked", "already paid", "prepaid")):
+            continue
+        amount, currency = _extract_budget(match.group("tail").strip())
+        if amount is None:
+            continue
+        category = _bucket_category_for_label(label) or BucketCategory.OTHER
+        hints.append(
+            {
+                "title": _clean_paid_title(label),
+                "amount": str(amount),
+                "currency": currency,
+                "category": category.value,
+                "note": line,
+            }
+        )
+    return hints or None
+
+
+def _bucket_category_for_label(label: str) -> BucketCategory | None:
+    lowered = label.lower()
+    for category, keywords in _CATEGORY_KEYWORDS:
+        if any(keyword in lowered for keyword in keywords):
+            return category
+    return None
+
+
+def _bucket_name_for(category: BucketCategory, label: str) -> str | None:
+    lowered = label.lower()
+    if category == BucketCategory.FOOD and "food" in lowered:
+        return "Food & drinks"
+    if category == BucketCategory.EMERGENCY:
+        return "Emergency buffer"
+    return None
+
+
+def _clean_paid_title(label: str) -> str:
+    cleaned = re.sub(r"\b(already booked|already paid|prepaid)\b", "", label, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" :-")
+    return cleaned or "Paid expense"
+
+
+def _categorize_text(text: str) -> str:
+    from ..services.categorization_service import categorize
+
+    return categorize(text, None).value
+
+
+def _extract_receipt_merchant(text: str) -> str | None:
+    for raw_line in text.splitlines():
+        line = raw_line.strip().strip("*").strip("-")
+        if len(line) < 3:
+            continue
+        lowered = line.lower()
+        if _has_receipt_markers(line):
+            continue
+        if not re.search(r"[A-Za-zÀ-ſ]", line):
+            continue
+        if line.count(" ") > 6:
+            continue
+        if any(ch.isdigit() for ch in line):
+            continue
+        if any(ext in lowered for ext in (".png", ".jpg", ".jpeg", ".pdf", ".webp")):
+            continue
+        if lowered.startswith("image format") or lowered.startswith("image size"):
+            continue
+        return line.title() if line.isupper() else line
+    return None
+
+
+def _normalise_amount_text(raw: str) -> str:
+    return (
+        raw.replace(",", ".")
+        if raw.count(",") == 1 and raw.count(".") == 0 and len(raw.split(",")[1]) <= 2
+        else raw.replace(",", "")
+    )
+
+
+def _has_receipt_markers(text: str) -> bool:
+    return any(pattern.search(text) for pattern in _RECEIPT_MARKER_PATTERNS)

@@ -111,3 +111,198 @@ def test_upload_hint_extracts_destination_and_dates(client, tmp_path):
     statuses = {i["id"]: i["status"] for i in payload["checklist"]["items"]}
     assert statuses["destination"] == "answered"
     assert statuses["dates"] == "answered"
+
+
+def test_pdf_upload_extracts_text_facts(client, tmp_path):
+    import fitz
+
+    trip_id = _new_trip(client)
+    fpath = tmp_path / "barcelona-itinerary.pdf"
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text(
+        (72, 72),
+        (
+            "Trip to Barcelona\n"
+            "Dates: May 10 to May 15, 2026\n"
+            "Total budget: 1400 EUR\n"
+            "Traveling with my partner.\n"
+            "Balanced style.\n"
+        ),
+    )
+    doc.save(fpath)
+    doc.close()
+
+    with fpath.open("rb") as fh:
+        resp = client.post(
+            f"/api/trips/{trip_id}/agent/chat",
+            data={"message": ""},
+            files={"files": ("barcelona-itinerary.pdf", fh, "application/pdf")},
+        )
+
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["trip"]["destination"] == "Barcelona"
+    assert payload["trip"]["start_date"] == "2026-05-10"
+    assert payload["trip"]["end_date"] == "2026-05-15"
+    assert float(payload["trip"]["total_budget"]) == 1400
+
+
+def test_per_category_allocation_sums_to_total_and_builds_buckets(client):
+    """'100 EUR to hotels and 50 to food' → total budget 150, empty buckets created."""
+    trip_id = _new_trip(client)
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "I want to allocate 100 EUR to hotels and 50 to food"},
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert float(payload["trip"]["total_budget"]) == 150
+    buckets = client.get(f"/api/trips/{trip_id}/buckets").json()
+    assert len(buckets) == 7
+    # Buckets are created empty — user allocates explicitly via agent or editor.
+    assert all(float(b["allocated"]) == 0 for b in buckets)
+
+
+def test_account_id_not_extracted_as_budget(client):
+    """'link my bunq account 3620668' must not overwrite the budget."""
+    trip_id = _new_trip(client)
+    # Set a real budget first.
+    client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "Budget is 200 EUR"},
+    )
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "link my bunq account 3620668"},
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert float(payload["trip"]["total_budget"]) == 200
+    assert "3620668" not in payload["assistant_message"]["content"]
+
+
+def test_budget_set_triggers_buckets_without_full_checklist(client):
+    """Buckets are created as soon as a budget is provided, even with pending items."""
+    trip_id = _new_trip(client)
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "Total budget 300 EUR"},
+    )
+    assert resp.status_code == 200, resp.text
+    buckets = client.get(f"/api/trips/{trip_id}/buckets").json()
+    assert len(buckets) == 7
+    # All start at zero — user allocates via agent or bucket editor.
+    assert all(float(b["allocated"]) == 0 for b in buckets)
+
+
+def test_pdf_budget_notes_populate_bucket_overrides(client, tmp_path):
+    import fitz
+
+    trip_id = _new_trip(client)
+    fpath = tmp_path / "barcelona-itinerary-budget-notes.pdf"
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text(
+        (72, 72),
+        (
+            "Barcelona Getaway\n"
+            "May 10-15, 2026\n"
+            "Traveling with my partner.\n"
+            "Overall budget: 1800 EUR.\n"
+            "Balanced style.\n"
+            "Budget notes\n"
+            "Flights already booked: 420 EUR.\n"
+            "Hotel already booked: 650 EUR.\n"
+            "Expected food spend: 320 EUR.\n"
+            "Local transport: 110 EUR.\n"
+            "Activities and tickets: 180 EUR.\n"
+            "Shopping and extras: 70 EUR.\n"
+            "Emergency reserve: 50 EUR.\n"
+        ),
+    )
+    doc.save(fpath)
+    doc.close()
+
+    with fpath.open("rb") as fh:
+        resp = client.post(
+            f"/api/trips/{trip_id}/agent/chat",
+            data={"message": ""},
+            files={"files": ("barcelona-itinerary-budget-notes.pdf", fh, "application/pdf")},
+        )
+
+    assert resp.status_code == 200, resp.text
+    buckets = client.get(f"/api/trips/{trip_id}/buckets").json()
+    by_category = {bucket["category"]: float(bucket["allocated"]) for bucket in buckets}
+    assert by_category["transport"] == 420.0
+    assert by_category["accommodation"] == 650.0
+    assert by_category["food"] == 320.0
+    assert by_category["activities"] == 180.0
+    assert by_category["shopping"] == 70.0
+    assert by_category["emergency"] == 50.0
+    assert by_category["other"] == 0.0
+    expenses = client.get(f"/api/trips/{trip_id}/planned_expenses").json()
+    assert expenses == []
+    transactions = client.get(f"/api/trips/{trip_id}/transactions").json()
+    assert len(transactions) == 2
+    assert {tx["merchant_name"] for tx in transactions} == {"Flights", "Hotel"}
+    assert {tx["amount"] for tx in transactions} == {"-420.00", "-650.00"}
+
+
+def test_receipt_text_creates_paid_food_expense_with_title(client):
+    trip_id = _new_trip(client)
+
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={
+            "message": (
+                "EL RACO DE SANTS\n"
+                "Carrer de Sants, 112, 08028 Barcelona\n"
+                "TOTAL A PAGAR 82,17 €\n"
+                "VISA\n"
+            )
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    expenses = client.get(f"/api/trips/{trip_id}/planned_expenses").json()
+    assert expenses == []
+    transactions = client.get(f"/api/trips/{trip_id}/transactions").json()
+    assert len(transactions) == 1
+    assert transactions[0]["category"] == "food"
+    assert transactions[0]["merchant_name"] == "Receipt from El Raco De Sants"
+    assert transactions[0]["amount"] == "-82.17"
+
+
+def test_itinerary_with_activities_does_not_trigger_receipt_paid_expense(client, tmp_path):
+    import fitz
+
+    trip_id = _new_trip(client)
+    fpath = tmp_path / "itinerary-with-activities.pdf"
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text(
+        (72, 72),
+        (
+            "Barcelona Getaway\n"
+            "Overall budget: 1800 EUR.\n"
+            "Activities and tickets: 180 EUR.\n"
+            "Hotel already booked: 650 EUR.\n"
+        ),
+    )
+    doc.save(fpath)
+    doc.close()
+
+    with fpath.open("rb") as fh:
+        resp = client.post(
+            f"/api/trips/{trip_id}/agent/chat",
+            data={"message": ""},
+            files={"files": ("itinerary-with-activities.pdf", fh, "application/pdf")},
+        )
+
+    assert resp.status_code == 200, resp.text
+    expenses = client.get(f"/api/trips/{trip_id}/planned_expenses").json()
+    assert expenses == []

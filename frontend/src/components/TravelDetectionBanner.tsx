@@ -19,12 +19,12 @@ export default function TravelDetectionBanner({ onCreateTrip }: Props) {
   if (!detection?.is_travelling || dismissed) return null;
 
   return (
-    <div className="card flex flex-col md:flex-row md:items-center gap-4 justify-between bg-gradient-to-r from-bunq/5 to-bunq-accent/10">
+    <div className="card flex flex-col md:flex-row md:items-center gap-4 justify-between bg-gradient-to-r from-bunq-accent/10 to-bunq-blue/10 border-bunq-accent/30">
       <div>
         <div className="font-semibold">
           Looks like you&rsquo;re in {detection.current_city}.
         </div>
-        <div className="text-sm text-bunq/70">
+        <div className="text-sm text-white/60">
           Home base: {detection.home_city}. Want to turn this into a tracked trip?
         </div>
       </div>

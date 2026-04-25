@@ -124,13 +124,20 @@ def build_buckets_for_trip(
     session.flush()
 
     if overrides is not None:
-        chosen = list(overrides)
-    else:
+        override_map = {category: (allocated, name) for category, allocated, name in overrides}
         chosen = [
-            (cat, allocated, None)
-            for cat, allocated in default_allocations_for(
-                trip.total_budget, trip.spending_style, trip.emergency_buffer_pct
+            (
+                category,
+                override_map.get(category, (Decimal("0.00"), None))[0],
+                override_map.get(category, (Decimal("0.00"), None))[1],
             )
+            for category in BucketCategory
+        ]
+    else:
+        # Create empty buckets — the user or agent will allocate amounts explicitly.
+        chosen = [
+            (cat, Decimal("0.00"), None)
+            for cat in BucketCategory
         ]
 
     created: list[Bucket] = []
