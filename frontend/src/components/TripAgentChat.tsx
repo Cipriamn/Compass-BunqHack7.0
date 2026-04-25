@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { Calendar, CreditCard, MapPin, Paperclip } from "lucide-react";
 import { getMessages, getSuggestions, sendChat } from "../api/agent";
 import type { AgentMessage, Checklist, Trip } from "../types";
+import { useTripStore } from "../store/useTripStore";
 import UploadDropzone from "./UploadDropzone";
 
 function MicIcon() {
@@ -70,6 +71,8 @@ export default function TripAgentChat({
   const messagesRef = useRef<HTMLDivElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const pendingChatMessage = useTripStore((s) => s.pendingChatMessage);
+  const setPendingChatMessage = useTripStore((s) => s.setPendingChatMessage);
 
   const messagesQuery = useQuery({
     queryKey: ["trip", tripId, "messages"],
@@ -84,6 +87,25 @@ export default function TripAgentChat({
       behavior: "smooth",
     });
   }, [messages.length, pending]);
+
+  useEffect(() => {
+    if (!pendingChatMessage) return;
+    setPendingChatMessage(null);
+    const msgToSend = pendingChatMessage;
+    setPending(true);
+    setError(null);
+    sendChat(tripId, msgToSend, [])
+      .then((response) => {
+        onTripUpdated?.(response.trip);
+        onChecklistUpdated?.(response.checklist);
+        queryClient.invalidateQueries({ queryKey: ["trip", tripId, "messages"] });
+        queryClient.invalidateQueries({ queryKey: ["trip", tripId, "dashboard"] });
+        queryClient.invalidateQueries({ queryKey: ["trip", tripId, "checklist"] });
+        queryClient.invalidateQueries({ queryKey: ["trip", tripId, "suggestions"] });
+      })
+      .catch(() => setError("Something went wrong. Is the backend running?"))
+      .finally(() => setPending(false));
+  }, [pendingChatMessage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const suggestionsQuery = useQuery({
     queryKey: ["trip", tripId, "suggestions"],
