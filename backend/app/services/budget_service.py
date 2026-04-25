@@ -128,8 +128,27 @@ def build_buckets_for_trip(
     if not buckets:
         return []
 
+    specs = list(buckets)
+    total_requested = sum(alloc for _, alloc, _ in specs)
+
+    # If allocations exceed the budget, scale them down proportionally.
+    # Under-allocation is allowed (unallocated remainder is intentional).
+    # Over-allocation creates phantom money, so we correct it.
+    if total_requested > trip.total_budget:
+        scale = trip.total_budget / total_requested
+        scaled = [_round(alloc * scale) for _, alloc, _ in specs]
+        # Absorb rounding drift into the largest non-emergency bucket.
+        drift = trip.total_budget - sum(scaled)
+        if drift != 0:
+            largest_idx = max(
+                range(len(specs)),
+                key=lambda i: scaled[i] if specs[i][2] != BucketCategory.EMERGENCY else Decimal("0"),
+            )
+            scaled[largest_idx] = _round(scaled[largest_idx] + drift)
+        specs = [(name, scaled[i], cat) for i, (name, _, cat) in enumerate(specs)]
+
     created: list[Bucket] = []
-    for idx, (name, allocated, category) in enumerate(buckets):
+    for idx, (name, allocated, category) in enumerate(specs):
         bucket = Bucket(
             trip_id=trip.id,  # type: ignore[arg-type]
             name=name,

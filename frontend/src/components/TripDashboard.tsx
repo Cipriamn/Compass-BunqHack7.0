@@ -244,7 +244,13 @@ export default function TripDashboard({ tripId }: Props) {
 
       {/* Budget editor */}
       {hasBuckets && (
-        <BucketEditor tripId={tripId} buckets={activeBuckets} currency={trip.currency} />
+        <BucketEditor
+          tripId={tripId}
+          buckets={activeBuckets}
+          currency={trip.currency}
+          totalBudget={trip.total_budget ? Number(trip.total_budget) : undefined}
+          totalSpent={Number(dashboard.total_spent)}
+        />
       )}
 
       {/* Planned expenses */}
