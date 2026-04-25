@@ -86,6 +86,56 @@ def move_between_buckets(
         )
 
 
+def delete_bucket(
+    trip_id: int,
+    bucket_id: int | None = None,
+    bucket_name: str | None = None,
+) -> dict[str, Any]:
+    """Remove a bucket from the trip.
+
+    Identify the bucket by ``bucket_id`` or by ``bucket_name`` (exact match
+    first, then case-insensitive substring). Transactions that referenced
+    the bucket are detached (``bucket_id`` set to None) so the spend stays
+    visible in Recent transactions.
+    """
+    if bucket_id is None and not bucket_name:
+        return err("validation_error", "bucket_id or bucket_name is required")
+    with open_session() as session:
+        trip = require_trip(session, trip_id)
+        if not trip:
+            return err("not_found", f"trip {trip_id} not found")
+        rows = session.exec(select(Bucket).where(Bucket.trip_id == trip.id)).all()
+        bucket: Bucket | None = None
+        if bucket_id is not None:
+            bucket = next((b for b in rows if b.id == bucket_id), None)
+        else:
+            needle = (bucket_name or "").strip().lower()
+            bucket = next((b for b in rows if b.name.lower() == needle), None)
+            if bucket is None:
+                bucket = next((b for b in rows if needle and needle in b.name.lower()), None)
+            if bucket is None:
+                bucket = next((b for b in rows if b.category.value == needle), None)
+        if bucket is None:
+            known = ", ".join(f'"{b.name}"' for b in rows) or "(no buckets)"
+            return err(
+                "not_found",
+                f"bucket not found on trip {trip_id}. Known: {known}.",
+            )
+        deleted_name = bucket.name
+        deleted_id = bucket.id
+        try:
+            budget_service.delete_bucket(session, trip=trip, bucket_id=bucket.id)
+        except ValueError as exc:
+            return err("not_found", str(exc))
+        from ..agent import memory as mem
+        mem.strip_bucket_from_notes(session, trip, deleted_name)
+        return ok({
+            "trip_id": trip.id,
+            "deleted_bucket_id": deleted_id,
+            "deleted_bucket_name": deleted_name,
+        })
+
+
 def set_bucket_allocation(trip_id: int, bucket_id: int, allocated: float | str) -> dict[str, Any]:
     """Override a single bucket's allocation."""
     value = to_decimal(allocated)

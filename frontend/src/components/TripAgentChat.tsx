@@ -5,13 +5,9 @@ import remarkGfm from "remark-gfm";
 import {
   Calendar,
   CreditCard,
-  FileText,
-  Image as ImageIcon,
   MapPin,
-  Mic,
-  Paperclip,
   Send,
-  type LucideIcon,
+  X,
 } from "lucide-react";
 import { getMessages, getSuggestions, sendChat } from "../api/agent";
 import type { AgentMessage, Checklist, Trip } from "../types";
@@ -19,6 +15,7 @@ import { useTripStore } from "../store/useTripStore";
 import UploadDropzone from "./UploadDropzone";
 import VoiceAttachment from "./VoiceAttachment";
 import WaveformVisualizer from "./WaveformVisualizer";
+import { fileTypeIcon, isAudioFile, isImageFile } from "../lib/fileIcon";
 
 function MicIcon() {
   return (
@@ -60,9 +57,6 @@ interface Attachment {
   filename: string;
 }
 
-const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp"]);
-const AUDIO_EXTS = new Set(["webm", "ogg", "mp3", "wav", "m4a", "aac", "flac"]);
-
 /**
  * The backend appends "[kind: filename]" tokens to user message content
  * for any uploaded files. Pull them out so we can render the message text
@@ -81,14 +75,6 @@ function parseUserMessage(content: string): {
   let text = content.replace(re, "").trim();
   if (text === "Uploaded document(s)") text = "";
   return { text, attachments };
-}
-
-function attachmentIcon(att: Attachment): LucideIcon {
-  const ext = att.filename.split(".").pop()?.toLowerCase() ?? "";
-  const kind = att.kind.toLowerCase();
-  if (kind === "image" || IMAGE_EXTS.has(ext)) return ImageIcon;
-  if (kind === "voice" || kind === "audio" || AUDIO_EXTS.has(ext)) return Mic;
-  return FileText;
 }
 
 function parseBlueprint(message: AgentMessage): ExtractedFacts | null {
@@ -111,10 +97,15 @@ export default function TripAgentChat({
 }: Props) {
   const queryClient = useQueryClient();
   const [message, setMessage] = useState("");
-  // Mirrors the just-sent user text so we can render it as a bubble while
-  // the agent is thinking — keeps the chat from looking stale and stops the
-  // textbar from showing the old message.
-  const [optimisticUserMsg, setOptimisticUserMsg] = useState<string | null>(null);
+  // Mirrors the just-sent user text + files so we can render the bubble
+  // while the agent is thinking — keeps the chat from looking stale and
+  // stops the textbar from showing the old message. Files are kept as
+  // File objects (not just filenames) so the optimistic bubble can show
+  // real thumbnails / type icons, matching the queued-files row.
+  const [optimisticUserMsg, setOptimisticUserMsg] = useState<{
+    text: string;
+    files: File[];
+  } | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -218,7 +209,7 @@ export default function TripAgentChat({
     const sentFiles = files;
     setMessage("");
     setFiles([]);
-    setOptimisticUserMsg(sentText.trim() || (sentFiles.length > 0 ? "📎 Uploaded file(s)" : ""));
+    setOptimisticUserMsg({ text: sentText.trim(), files: sentFiles });
     setPending(true);
     setError(null);
     try {
@@ -261,8 +252,19 @@ export default function TripAgentChat({
         ))}
         {pending && optimisticUserMsg && (
           <div className="flex justify-end">
-            <div className="max-w-[78%] glass-bubble-user rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
-              {optimisticUserMsg}
+            <div className="flex flex-col items-end gap-1.5 max-w-[78%]">
+              {optimisticUserMsg.text && (
+                <div className="glass-bubble-user rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
+                  {optimisticUserMsg.text}
+                </div>
+              )}
+              {optimisticUserMsg.files.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 justify-end">
+                  {optimisticUserMsg.files.map((f, i) => (
+                    <OptimisticAttachmentChip key={i} file={f} />
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -292,35 +294,25 @@ export default function TripAgentChat({
         </div>
 
         {files.length > 0 && (
-          <ul className="text-xs text-white/60 space-y-1.5">
+          <div className="flex flex-wrap items-start gap-2">
             {files.map((f, i) => {
               const remove = () =>
                 setFiles((curr) => curr.filter((_, idx) => idx !== i));
-              const isAudio =
-                f.type.startsWith("audio/") ||
-                /\.(webm|ogg|mp3|wav|m4a)$/i.test(f.name);
-              return (
-                <li key={i}>
-                  {isAudio ? (
+              if (isAudioFile(f)) {
+                // Audio takes its own row so the waveform has space to render —
+                // inside flex-wrap its internal flex-1 collapses to 0 otherwise.
+                return (
+                  <div key={i} className="w-full">
                     <VoiceAttachment file={f} onRemove={remove} />
-                  ) : (
-                    <div className="flex justify-between">
-                      <span className="flex items-center gap-1">
-                        <Paperclip className="h-3 w-3" aria-hidden /> {f.name}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={remove}
-                        className="text-bunq-danger"
-                      >
-                        remove
-                      </button>
-                    </div>
-                  )}
-                </li>
-              );
+                  </div>
+                );
+              }
+              if (isImageFile(f)) {
+                return <QueuedImageChip key={i} file={f} onRemove={remove} />;
+              }
+              return <QueuedFileChip key={i} file={f} onRemove={remove} />;
             })}
-          </ul>
+          </div>
         )}
 
         {error && <div className="text-xs text-bunq-danger">{error}</div>}
@@ -403,7 +395,7 @@ function MessageBubble({ message }: { message: AgentMessage }) {
           {attachments.length > 0 && (
             <div className="flex flex-wrap gap-1.5 justify-end">
               {attachments.map((att, i) => {
-                const IconCmp = attachmentIcon(att);
+                const IconCmp = fileTypeIcon(att.filename, { kind: att.kind });
                 return (
                   <span
                     key={i}
@@ -489,3 +481,86 @@ function BlueprintCard({ facts }: { facts: ExtractedFacts }) {
   );
 }
 
+function QueuedImageChip({ file, onRemove }: { file: File; onRemove: () => void }) {
+  const [src, setSrc] = useState<string>("");
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return (
+    <div
+      className="relative w-14 h-14 rounded-lg border border-white/10 overflow-hidden bg-white/[0.04] group"
+      title={file.name}
+    >
+      {src && (
+        <img
+          src={src}
+          alt={file.name}
+          className="w-full h-full object-cover"
+        />
+      )}
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={`Remove ${file.name}`}
+        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 border border-white/20 flex items-center justify-center text-white/80 hover:text-bunq-danger hover:border-bunq-danger/60 opacity-0 group-hover:opacity-100 transition-opacity"
+      >
+        <X className="h-2.5 w-2.5" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+function QueuedFileChip({ file, onRemove }: { file: File; onRemove: () => void }) {
+  const Icon = fileTypeIcon(file.name, { mime: file.type });
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2 py-1.5 text-xs text-white/80 max-w-[240px]"
+      title={file.name}
+    >
+      <Icon className="h-4 w-4 flex-shrink-0 text-white/70" aria-hidden />
+      <span className="truncate">{file.name}</span>
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={`Remove ${file.name}`}
+        className="ml-1 text-white/40 hover:text-bunq-danger transition-colors"
+      >
+        <X className="h-3 w-3" aria-hidden />
+      </button>
+    </span>
+  );
+}
+
+function OptimisticAttachmentChip({ file }: { file: File }) {
+  const [src, setSrc] = useState<string>("");
+  const isImage = isImageFile(file);
+  useEffect(() => {
+    if (!isImage) return;
+    const url = URL.createObjectURL(file);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file, isImage]);
+
+  if (isImage) {
+    return (
+      <div
+        className="w-14 h-14 rounded-lg border border-white/10 overflow-hidden bg-white/[0.04]"
+        title={file.name}
+      >
+        {src && <img src={src} alt={file.name} className="w-full h-full object-cover" />}
+      </div>
+    );
+  }
+  const Icon = fileTypeIcon(file.name, { mime: file.type });
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2 py-1 text-[11px] text-white/80 max-w-[220px]"
+      title={file.name}
+    >
+      <Icon className="h-3.5 w-3.5 flex-shrink-0 text-white/70" aria-hidden />
+      <span className="truncate">{file.name}</span>
+    </span>
+  );
+}

@@ -25,7 +25,10 @@ export default function VoiceAttachment({ file, onRemove }: Props) {
       window.AudioContext ??
       (window as unknown as { webkitAudioContext?: typeof AudioContext })
         .webkitAudioContext;
-    if (!Ctor) return;
+    if (!Ctor) {
+      setPeaks(Array.from({ length: BARS }, () => 0.3));
+      return;
+    }
     const ctx = new Ctor();
     file
       .arrayBuffer()
@@ -48,8 +51,14 @@ export default function VoiceAttachment({ file, onRemove }: Props) {
         setPeaks(out.map((v) => (max > 0 ? v / max : 0)));
         setDuration(audio.duration);
       })
-      .catch(() => {
-        if (!cancelled) setPeaks([]);
+      .catch((err) => {
+        // Web Audio API can't decode every codec the <audio> element can
+        // play (notably Safari + WebM/Opus). Fall back to flat bars so the
+        // chip still renders something — playback still works via the
+        // audio element below.
+        // eslint-disable-next-line no-console
+        console.warn("[VoiceAttachment] decodeAudioData failed:", err);
+        if (!cancelled) setPeaks(Array.from({ length: BARS }, () => 0.4));
       })
       .finally(() => {
         ctx.close().catch(() => {});
@@ -88,7 +97,15 @@ export default function VoiceAttachment({ file, onRemove }: Props) {
     return `${m}:${sec.toString().padStart(2, "0")}`;
   };
 
-  const displayPeaks = peaks ?? Array.from({ length: BARS }, () => 0);
+  // Loading: peaks=null → render thin idle bars while decode runs.
+  // Decode succeeded: peaks has BARS entries with real RMS values.
+  // Decode failed (Safari + WebM, etc.): peaks is the flat-fallback array
+  // assigned in the catch handler — never an empty array, so we always
+  // render visible bars.
+  const displayPeaks =
+    peaks && peaks.length === BARS
+      ? peaks
+      : Array.from({ length: BARS }, () => 0.18);
 
   return (
     <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 backdrop-blur-sm">
@@ -139,6 +156,7 @@ export default function VoiceAttachment({ file, onRemove }: Props) {
       <audio
         ref={audioRef}
         src={url}
+        preload="auto"
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => {
@@ -149,6 +167,10 @@ export default function VoiceAttachment({ file, onRemove }: Props) {
         onLoadedMetadata={(e) => {
           const d = (e.currentTarget as HTMLAudioElement).duration;
           if (isFinite(d)) setDuration(d);
+        }}
+        onError={(e) => {
+          // eslint-disable-next-line no-console
+          console.warn("[VoiceAttachment] audio element error:", (e.currentTarget as HTMLAudioElement).error);
         }}
       />
     </div>

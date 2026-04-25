@@ -27,7 +27,7 @@ from ..models import BucketCategory, Trip
 from ..schemas import Checklist
 from ..services import trip_service
 from ..tools import budget_tools, transaction_tools, trip_tools
-from . import agent_state, checklist as cl, extractors, memory as mem, prompts
+from . import agent_state, checklist as cl, extractors, intent_router, memory as mem, prompts
 
 
 _AFFORD_RE = re.compile(
@@ -111,8 +111,39 @@ class PlannerAgent:
             )
 
         # 2) Regular fact extraction + checklist update path.
-        facts = extractors.extract_from_text(combined, today=today)
-        actions.extend(self._apply_extractions(session, trip, facts, checklist, combined))
+        # When the user typed something AND attached a file, run extraction in
+        # two passes so upload-derived facts can never silently overwrite what
+        # the user just typed (or already confirmed in a prior turn). Pass 1
+        # is authoritative; pass 2 is gated behind `upload_only=True`, which
+        # only fills fields that aren't already confirmed.
+        if extra_text and extra_text.strip():
+            facts_text = (
+                extractors.extract_from_text(user_text, today=today)
+                if user_text.strip()
+                else extractors.ExtractedFacts()
+            )
+            if user_text.strip():
+                actions.extend(
+                    self._apply_extractions(
+                        session, trip, facts_text, checklist, user_text
+                    )
+                )
+                session.refresh(trip)
+            facts_upload = extractors.extract_from_text(extra_text, today=today)
+            actions.extend(
+                self._apply_extractions(
+                    session,
+                    trip,
+                    facts_upload,
+                    checklist,
+                    extra_text,
+                    upload_only=True,
+                )
+            )
+            facts = _merge_facts(facts_text, facts_upload)
+        else:
+            facts = extractors.extract_from_text(combined, today=today)
+            actions.extend(self._apply_extractions(session, trip, facts, checklist, combined))
         session.refresh(trip)
 
         # Advance checklist items that the extractor can detect but not
@@ -149,12 +180,28 @@ class PlannerAgent:
     ) -> tuple[bool, str]:
         if not user_text:
             return False, ""
-        if _AFFORD_RE.search(user_text):
+
+        # AI router first — Claude Haiku reads the skill summaries and picks one.
+        # Returns None when no key is configured or the call fails; in that case
+        # we fall through to the regex tier.
+        skill = intent_router.route_intent(user_text)
+        if skill is None:
+            if _AFFORD_RE.search(user_text):
+                skill = "afford_check"
+            elif _MOVE_RE.search(user_text):
+                skill = "move_between_buckets"
+            elif _REDISTRIBUTE_RE.search(user_text):
+                skill = "suggest_redistribution"
+            else:
+                skill = "none"
+
+        if skill == "afford_check":
             return True, self._intent_afford(trip, user_text, actions)
-        if _MOVE_RE.search(user_text):
+        if skill == "move_between_buckets":
             return True, self._intent_move(session, trip, user_text, actions)
-        if _REDISTRIBUTE_RE.search(user_text):
+        if skill == "suggest_redistribution":
             return True, self._intent_redistribute(trip, actions)
+        # "none" or anything unexpected — let the default extraction path run.
         return False, ""
 
     def _intent_afford(self, trip: Trip, user_text: str, actions: list[dict[str, Any]]) -> str:
@@ -282,8 +329,17 @@ class PlannerAgent:
         facts: extractors.ExtractedFacts,
         checklist: Checklist,
         combined: str = "",
+        *,
+        upload_only: bool = False,
     ) -> list[dict[str, Any]]:
         actions: list[dict[str, Any]] = []
+        # Treat a checklist item as "confirmed" for upload-derived data when the
+        # user has answered it before. Confirmed fields are never overwritten by
+        # an upload — only filled if still pending.
+        answered_ids = {i.id for i in checklist.items if i.status == "answered"}
+
+        def _confirmed(item_id: str) -> bool:
+            return upload_only and item_id in answered_ids
 
         destination = facts.destination
         # Fallback: if destination is still unset and the whole message looks
@@ -301,7 +357,9 @@ class PlannerAgent:
         elif trip.destination:
             cl.set_item(checklist, cl.ITEM_DESTINATION, value=trip.destination)
 
-        if facts.start_date and facts.end_date:
+        if facts.start_date and facts.end_date and not (
+            upload_only and (trip.start_date or trip.end_date or _confirmed(cl.ITEM_DATES))
+        ):
             self._run(
                 actions,
                 "trip_set_dates",
@@ -345,7 +403,9 @@ class PlannerAgent:
                 value=f"{trip.total_budget} {trip.currency}",
             )
 
-        if facts.companions is not None:
+        if facts.companions is not None and not _confirmed(cl.ITEM_COMPANIONS) and not (
+            upload_only and (trip.companions_note or trip.companions != 1)
+        ):
             self._run(
                 actions,
                 "trip_set_companions",
@@ -358,7 +418,7 @@ class PlannerAgent:
             )
             cl.set_item(checklist, cl.ITEM_COMPANIONS, value=label)
 
-        if facts.spending_style is not None:
+        if facts.spending_style is not None and not _confirmed(cl.ITEM_SPENDING_STYLE):
             self._run(
                 actions,
                 "trip_set_spending_style",
@@ -368,7 +428,7 @@ class PlannerAgent:
                 checklist, cl.ITEM_SPENDING_STYLE, value=facts.spending_style.value
             )
 
-        if facts.emergency_buffer_pct is not None:
+        if facts.emergency_buffer_pct is not None and not _confirmed(cl.ITEM_EMERGENCY_BUFFER):
             self._run(
                 actions,
                 "trip_set_emergency_buffer",
@@ -513,6 +573,41 @@ class PlannerAgent:
     @staticmethod
     def _run(actions: list[dict[str, Any]], name: str, result: dict[str, Any]) -> None:
         actions.append({"tool": name, "result": result})
+
+
+def _merge_facts(
+    primary: extractors.ExtractedFacts,
+    secondary: extractors.ExtractedFacts,
+) -> extractors.ExtractedFacts:
+    """Combine two ExtractedFacts so non-None values from primary win.
+
+    Used when the user typed a message AND attached a file: the typed-text
+    facts take priority, the upload-derived facts only fill the gaps. Lists
+    are concatenated rather than replaced so multi-source paid-line-item
+    hints survive the merge.
+    """
+    merged = extractors.ExtractedFacts(
+        destination=primary.destination or secondary.destination,
+        start_date=primary.start_date or secondary.start_date,
+        end_date=primary.end_date or secondary.end_date,
+        total_budget=primary.total_budget if primary.total_budget is not None else secondary.total_budget,
+        currency=primary.currency or secondary.currency,
+        companions=primary.companions if primary.companions is not None else secondary.companions,
+        companions_note=primary.companions_note or secondary.companions_note,
+        spending_style=primary.spending_style or secondary.spending_style,
+        emergency_buffer_pct=(
+            primary.emergency_buffer_pct
+            if primary.emergency_buffer_pct is not None
+            else secondary.emergency_buffer_pct
+        ),
+        bucket_allocations_hint=primary.bucket_allocations_hint or secondary.bucket_allocations_hint,
+        paid_transaction_hints=(
+            (primary.paid_transaction_hints or []) + (secondary.paid_transaction_hints or [])
+        ) or None,
+        planned_expense_hint=primary.planned_expense_hint or secondary.planned_expense_hint,
+        paid_expense_hint=primary.paid_expense_hint or secondary.paid_expense_hint,
+    )
+    return merged
 
 
 def _advance_expense_checklist(

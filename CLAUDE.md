@@ -87,7 +87,7 @@ tool use. Add a Brave key to unlock the shopping advisor.
 cd backend && pip install -r requirements.txt
 cd frontend && npm install
 
-# Tests (34 passing as of the last commit)
+# Tests (159 passing as of this commit)
 cd backend && python -m pytest -q
 
 # Backend — always from /workspaces/prr/backend so relative paths
@@ -122,6 +122,17 @@ The agent maintains structured memory across turns:
 3. **context_summary** — compressed history stored on `AgentSession.context_summary`. Triggered when total message chars exceed `CONTEXT_CHAR_LIMIT = 10_000`. Keeps last 6 messages verbatim; older messages are extractively summarised (no LLM call — 200-char truncation per message). Retrieved via `mem.get_llm_context(session, trip)`.
 
 `update_trip_notes` is registered in `tool_registry.py` and dispatched in the LLM agent. Add new memory-layer tools the same way.
+
+**Stale-reference pruning** — when a bucket is deleted (via the agent's
+`delete_bucket` tool *or* the HTTP `DELETE /api/trips/{id}/buckets/{bid}`
+route), `mem.strip_bucket_from_notes(...)` removes any line in
+`trip_notes` that mentions that bucket name (whole-word, case-insensitive).
+Without this, the agent's stored prose drifts out of sync with the
+authoritative bucket list and confuses future LLM turns. The TripBrief
+markdown also reminds the model that the bucket list is authoritative
+and that stale notes should trigger an `update_trip_notes` call. If you
+add new "deletable" entities (companions, line-items, …) consider the
+same pattern.
 
 ### bunq integration is **protocol-based** (`BunqClientProtocol`)
 
@@ -240,11 +251,44 @@ These bit me — the tests pin the fixes:
   `comfortable` are checked first.
 - **`_extract_companions`**: `re.IGNORECASE` preserves the original
   case in `m.group(1)`. Must lowercase before comparing to literals
-  (`"Solo".lower() == "solo"`).
+  (`"Solo".lower() == "solo"`). The `with N` / `plus N` branch must
+  also require a companion noun (`others`, `people`, `friends`, …) —
+  a bare `with 600 EUR` or `plus 25%` would otherwise false-fire as
+  "600 companions". Tests in `test_tool_coverage.py` and
+  `test_agent_checklist.py` pin both regressions.
 - **Destination extraction**: the bare patterns miss arrows
   (`Amsterdam → Barcelona`) and lowercase filename tokens. We added
   arrow-prefix patterns and title-case the filename-derived text in
-  `services/multimodal_service.py`.
+  `services/multimodal_service.py`. The place-word regex also has a
+  `_PLACE_STOP` lookahead that excludes connectors (`from`, `to`,
+  `with`, `until`, `via`, …) — without it, `going to Lisbon from May 2`
+  greedily matches "Lisbon From May" as a 3-word place phrase. If you
+  add a new destination pattern, audit it against multi-word inputs
+  that contain those connectors.
+
+### Two-pass extraction when the user types AND uploads
+
+`PlannerAgent.respond` runs the rule extractor twice when a turn carries
+both a typed message *and* an attached file (PDF/image OCR text):
+
+1. **Pass 1** on `user_text` only — fully authoritative, applies via the
+   normal `_apply_extractions` path.
+2. **Pass 2** on the upload-derived `extra_text` only — passed with
+   `upload_only=True`, which gates each field on whether it's already
+   set on the trip or marked `answered` in the checklist. Confirmed
+   fields are never overwritten.
+
+`_merge_facts(primary, secondary)` then combines the two for the
+ExtractedFacts return value (typed wins; lists concatenate). Without
+this split, an itinerary PDF whose OCR'd dates differ from what the
+user just typed would silently overwrite the user's input — the kind
+of bug that's hard to spot in a demo and impossible to debug from the
+chat transcript alone.
+
+If you change the rule agent's flow, preserve the
+"typed-text-is-authoritative" invariant. Tests in
+`test_multimodal_service.py` and `test_multimodal_protection.py` cover
+the conflict cases.
 
 ### Checklist mutation — `set_item` **mutates in place**
 
@@ -266,6 +310,30 @@ whenever items is empty. Don't remove that guard.
 `AGENT_PROVIDER` at runtime, call `reset_planner_agent()` or restart.
 Tests exercise this via `reload_settings()` and the autouse env
 fixture.
+
+### PDF extraction layers everything (`services/multimodal_service._read_pdf`)
+
+The PDF reader doesn't just pull embedded text — it concatenates
+whatever each best-effort layer produces, so itineraries, scanned
+boarding passes, and fillable forms all surface useful content:
+
+1. Embedded text (normal text-based PDFs).
+2. **Form widget values** (fillable PDFs — `Name: …`, `Date of birth: …`).
+3. **Annotation content** (sticky notes, highlight comments).
+4. **Hyperlink / URI targets** in page links (booking URLs).
+5. **OCR** of each page rendered as an image — runs whenever embedded
+   text density is < 100 chars/page, so scanned PDFs and image-only
+   tickets get covered automatically.
+
+Encrypted PDFs are tried with an empty owner-password (covers the
+common placeholder-encryption case). Anything that fails completely
+falls back to the printable-bytes heuristic so we never return an
+empty string for a non-empty PDF.
+
+If you add a new layer, append to `chunks` and let the existing
+"join-non-empty + 30k truncate" tail handle ordering. Don't short-
+circuit on the first layer that produced output — the test fixtures
+in `test_multimodal_service.py` rely on cross-layer concatenation.
 
 ### pydantic-settings + `monkeypatch.delenv` = silent test contamination
 
@@ -324,14 +392,16 @@ the wiring is in place for when the prompt grows. Check
 
 ## Branch layout
 
-- `fresh` (tracked as `origin/main`) — the trip planner project.
-- `main` (local only) — devcontainer baseline commit before the
-  project was added. Safe to delete when it's in the way.
-- `feature/finn-shield-prototype` — unrelated earlier work from a
-  different task. Keep separate; do not merge into `main`.
-- `feature/agent-memory-ux` — agent memory layer, empty-by-default
-  buckets, deletable buckets, auto-link bunq account, bunq SDK 1.28
-  migration, frontend 404 guard, `update_trip_notes` tool.
+- `origin/main` is the trip planner trunk — every PR targets it.
+- A local `fresh` branch tracks `origin/main` for historical reasons;
+  pushes go to `fresh:main`. Don't force-push.
+- A local `main` branch (devcontainer baseline, pre-project) lingers in
+  some clones. Safe to delete when it's in the way; do not push it.
+- `feature/finn-shield-prototype` is unrelated earlier work. Keep it
+  separate; never merge into `main`.
+- Everything else is short-lived feature/fix branches. Use `git log
+  --oneline --all -20` for the actual current state — no point listing
+  them here, they rot too fast.
 
 ## Don't do this
 
