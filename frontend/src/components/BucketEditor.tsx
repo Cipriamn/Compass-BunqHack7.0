@@ -138,19 +138,32 @@ export default function BucketEditor({ tripId, buckets, currency, totalBudget, t
           const maxVal = totalBudget ?? Math.max(allocated * 1.5, 100);
           const pctOfBudget = budget > 0 ? Math.round((allocated / budget) * 100) : 0;
 
+          const spent = Number(b.spent);
+          const remaining = allocated - spent;
+          const pctSpent = allocated > 0 ? (spent / allocated) * 100 : 0;
+          const isLow = pctSpent >= 80;
+
           return (
             <div key={b.bucket.id} className="card space-y-3">
               <div className="flex items-start justify-between">
                 <span className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center text-base`}>
                   {icon}
                 </span>
-                <div className="text-lg font-bold text-white">
-                  {currencySymbol}{allocated.toFixed(0)}
+                {/* Primary: remaining to spend */}
+                <div className="text-right">
+                  <div className={`text-lg font-bold ${isLow ? "text-bunq-danger" : "text-white"}`}>
+                    {currencySymbol}{remaining.toFixed(2)} left
+                  </div>
+                  <div className="text-[11px] text-white/30">
+                    of {currencySymbol}{allocated.toFixed(0)} budgeted
+                  </div>
                 </div>
               </div>
               <div>
                 <div className="text-sm font-medium text-white">{b.bucket.name}</div>
-                <div className="text-xs text-white/40">{pctOfBudget}% of budget</div>
+                <div className="text-xs text-white/40">
+                  {pctSpent.toFixed(0)}% spent · {pctOfBudget}% of total budget
+                </div>
               </div>
               <input
                 type="range"
@@ -172,9 +185,7 @@ export default function BucketEditor({ tripId, buckets, currency, totalBudget, t
               />
               <div className="flex justify-between text-[11px] text-white/30">
                 <span>0</span>
-                <span className="text-white/50">
-                  {b.remaining} {currency} remaining
-                </span>
+                <span>{currencySymbol}{maxVal.toFixed(0)} max</span>
               </div>
             </div>
           );
