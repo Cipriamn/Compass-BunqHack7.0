@@ -29,6 +29,7 @@ _SPECS: list[ToolSpec] = [
     ToolSpec("trip_set_spending_style", "Set spending style.", trip_tools.trip_set_spending_style),
     ToolSpec("trip_set_companions", "Set number of companions.", trip_tools.trip_set_companions),
     ToolSpec("trip_set_emergency_buffer", "Set emergency buffer percent.", trip_tools.trip_set_emergency_buffer),
+    ToolSpec("update_trip_notes", "Write destination-aware notes about the trip.", trip_tools.update_trip_notes),
     # Budget tools
     ToolSpec("build_buckets", "Build default buckets from trip parameters.", budget_tools.build_buckets),
     ToolSpec("move_between_buckets", "Transfer allocation between buckets.", budget_tools.move_between_buckets),

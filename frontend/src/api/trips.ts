@@ -45,6 +45,10 @@ export function updateBucket(tripId: number, bucketId: number, patch: Partial<Bu
   return apiPatch<Bucket>(`/api/trips/${tripId}/buckets/${bucketId}`, patch);
 }
 
+export function deleteBucket(tripId: number, bucketId: number) {
+  return apiDelete(`/api/trips/${tripId}/buckets/${bucketId}`);
+}
+
 export function transferBetweenBuckets(
   tripId: number,
   fromBucketId: number,
