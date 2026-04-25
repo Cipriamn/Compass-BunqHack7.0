@@ -113,6 +113,10 @@ docker compose up --build
 # API: http://localhost:8000
 ```
 
+Docker is the easiest team-wide OCR path: the backend image installs the
+`tesseract` binary, so image OCR works in containers without requiring a
+separate host-level Tesseract install on each laptop.
+
 ---
 
 ## Tests
