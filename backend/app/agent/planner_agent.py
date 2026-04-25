@@ -77,6 +77,7 @@ class PlannerAgent:
         *,
         extra_text: str = "",
         today: date | None = None,
+        image_paths: list | None = None,
     ) -> AgentTurn:
         combined = "\n\n".join(part for part in (user_text, extra_text) if part)
         checklist = agent_state.get_checklist(session, trip)
@@ -354,8 +355,8 @@ class PlannerAgent:
         # effects into this session before checking whether to build
         # buckets (``trip.total_budget`` is otherwise stale).
         session.refresh(trip)
-        if trip.total_budget is not None and not trip.buckets:
-            result = budget_tools.build_buckets(trip.id, overrides=facts.bucket_allocations_hint)
+        if trip.total_budget is not None and not trip.buckets and facts.bucket_allocations_hint:
+            result = budget_tools.build_buckets(trip.id, buckets=facts.bucket_allocations_hint)
             self._run(actions, "build_buckets", result)
             session.refresh(trip)
 

@@ -70,6 +70,12 @@ def sync_from_bunq(
     trip = trip_service.get_trip(session, trip_id)
     if not trip:
         raise HTTPException(status_code=404, detail="trip not found")
+    if payload.simulate:
+        created = transaction_service.simulate_transactions(
+            session, trip, count=payload.limit
+        )
+        session.commit()
+        return [TransactionRead.model_validate(t) for t in created]
     if trip.bunq_account_id is None:
         return []
     try:

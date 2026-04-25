@@ -1,6 +1,8 @@
+import { X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { deleteBucket } from "../api/trips";
 import type { BucketCategory, BucketSummary } from "../types";
+import { CategoryIcon } from "./Icon";
 
 interface Props {
   tripId: number;
@@ -9,7 +11,7 @@ interface Props {
 }
 
 const CATEGORY_COLOR: Record<BucketCategory, string> = {
-  food: "#FF6A00",
+  food: "#AAFF00",
   transport: "#438FFF",
   accommodation: "#40BF4A",
   activities: "#438FFF",
@@ -28,15 +30,6 @@ const CATEGORY_BG: Record<BucketCategory, string> = {
   other: "bg-white/10",
 };
 
-const CATEGORY_ICON: Record<BucketCategory, string> = {
-  food: "🍽",
-  transport: "🚆",
-  accommodation: "🏨",
-  activities: "🎟",
-  shopping: "🛍",
-  emergency: "🩺",
-  other: "✨",
-};
 
 export default function BudgetBucketCard({ tripId, summary, currency }: Props) {
   const queryClient = useQueryClient();
@@ -46,7 +39,6 @@ export default function BudgetBucketCard({ tripId, summary, currency }: Props) {
   const alert = percent >= 80;
   const color = CATEGORY_COLOR[cat] ?? "#6B7280";
   const bg = CATEGORY_BG[cat] ?? "bg-white/10";
-  const icon = CATEGORY_ICON[cat] ?? "✨";
 
   const handleDelete = async () => {
     await deleteBucket(tripId, bucket.id);
@@ -57,14 +49,14 @@ export default function BudgetBucketCard({ tripId, summary, currency }: Props) {
     <div className="card space-y-2 group relative">
       <button
         onClick={handleDelete}
-        className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity text-white/20 hover:text-bunq-danger text-xs px-1.5 py-0.5 rounded"
+        className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity text-white/20 hover:text-bunq-danger p-1 rounded"
         title="Remove bucket"
       >
-        ✕
+        <X className="h-3 w-3" aria-hidden />
       </button>
       <div className="flex items-center gap-2">
-        <span className={`w-9 h-9 rounded-lg ${bg} flex items-center justify-center text-lg`}>
-          {icon}
+        <span className={`w-9 h-9 rounded-lg ${bg} flex items-center justify-center`}>
+          <CategoryIcon category={cat} className="h-5 w-5" />
         </span>
         <div className="flex-1 min-w-0">
           <div className="text-xs text-white/40">{bucket.name}</div>

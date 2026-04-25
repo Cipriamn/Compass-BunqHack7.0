@@ -1,5 +1,8 @@
-import { useEffect, useMemo, useRef, useState, Fragment } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { Calendar, CreditCard, MapPin, Paperclip } from "lucide-react";
 import { getChecklist, getMessages, sendChat } from "../api/agent";
 import type { AgentMessage, Checklist, Trip } from "../types";
 import UploadDropzone from "./UploadDropzone";
@@ -21,14 +24,6 @@ interface ExtractedFacts {
   spending_style?: string | null;
 }
 
-function renderMarkdown(text: string) {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={i}>{part.slice(2, -2)}</strong>;
-    }
-    return <Fragment key={i}>{part}</Fragment>;
-  });
-}
 
 function parseBlueprint(message: AgentMessage): ExtractedFacts | null {
   if (!message.extracted_json || message.role !== "assistant") return null;
@@ -148,7 +143,7 @@ export default function TripAgentChat({
           <ul className="text-xs text-white/50 space-y-0.5">
             {files.map((f, i) => (
               <li key={i} className="flex justify-between">
-                <span>📎 {f.name}</span>
+                <span className="flex items-center gap-1"><Paperclip className="h-3 w-3" aria-hidden /> {f.name}</span>
                 <button
                   type="button"
                   onClick={() => setFiles((curr) => curr.filter((_, idx) => idx !== i))}
@@ -199,7 +194,7 @@ function MessageBubble({ message }: { message: AgentMessage }) {
     return (
       <div className="flex justify-end">
         <div className="max-w-[78%] bg-bunq-surface-high border border-white/[0.08] rounded-2xl rounded-br-sm px-4 py-2.5 text-sm text-white whitespace-pre-wrap">
-          {renderMarkdown(message.content)}
+          {message.content}
         </div>
       </div>
     );
@@ -208,8 +203,8 @@ function MessageBubble({ message }: { message: AgentMessage }) {
   return (
     <div className="flex justify-start flex-col gap-2 max-w-[85%]">
       {/* Text reply */}
-      <div className="bg-bunq-soft border border-white/[0.08] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/90 whitespace-pre-wrap">
-        {renderMarkdown(message.content)}
+      <div className="bg-bunq-soft border border-white/[0.08] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-white/90 prose prose-invert prose-sm max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-headings:text-white prose-a:text-bunq-accent prose-strong:text-white prose-code:text-bunq-accent prose-code:bg-white/10 prose-code:px-1 prose-code:rounded prose-pre:bg-white/5 prose-pre:border prose-pre:border-white/10">
+        <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
       </div>
 
       {/* Trip Blueprint card — shown when facts were extracted */}
@@ -234,7 +229,7 @@ function BlueprintCard({ facts }: { facts: ExtractedFacts }) {
           <div>
             <div className="text-white/40 uppercase tracking-wide mb-0.5">Destination</div>
             <div className="text-white font-semibold flex items-center gap-1">
-              <span>📍</span> {facts.destination}
+              <MapPin className="h-3 w-3" aria-hidden /> {facts.destination}
             </div>
           </div>
         )}
@@ -242,7 +237,7 @@ function BlueprintCard({ facts }: { facts: ExtractedFacts }) {
           <div>
             <div className="text-white/40 uppercase tracking-wide mb-0.5">Duration</div>
             <div className="text-white font-semibold flex items-center gap-1">
-              <span>📅</span>{" "}
+              <Calendar className="h-3 w-3" aria-hidden />{" "}
               {Math.ceil(
                 (new Date(facts.end_date).getTime() - new Date(facts.start_date).getTime()) /
                   (1000 * 60 * 60 * 24),
@@ -255,7 +250,7 @@ function BlueprintCard({ facts }: { facts: ExtractedFacts }) {
           <div>
             <div className="text-white/40 uppercase tracking-wide mb-0.5">Budget Allocation</div>
             <div className="text-bunq-green font-bold text-sm flex items-center gap-1">
-              <span>💳</span> {facts.total_budget} {facts.currency ?? "EUR"}
+              <CreditCard className="h-3 w-3" aria-hidden /> {facts.total_budget} {facts.currency ?? "EUR"}
             </div>
           </div>
         )}

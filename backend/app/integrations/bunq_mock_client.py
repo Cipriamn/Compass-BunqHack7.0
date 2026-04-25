@@ -8,7 +8,13 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-from .bunq_client import AccountDTO, BunqIntegrationError, PaymentDTO, redact_iban
+from .bunq_client import (
+    AccountDTO,
+    BunqIntegrationError,
+    PaymentDTO,
+    SandboxBusinessDTO,
+    redact_iban,
+)
 
 
 @dataclass
@@ -98,6 +104,7 @@ class BunqMockClient:
         self._payments: dict[int, list[PaymentDTO]] = {
             a.id: self._seed_payments(a, now) for a in self._accounts
         }
+        self._sandbox_business_counter = 300_000
 
     # --- protocol -------------------------------------------------------
 
@@ -125,6 +132,25 @@ class BunqMockClient:
         if payments is None:
             raise BunqIntegrationError("not_found", f"mock account {account_id} not found")
         return list(payments[:limit])
+
+    def create_sandbox_business(
+        self, display_name: str, category: str
+    ) -> SandboxBusinessDTO:
+        self._sandbox_business_counter += 1
+        user_id = self._sandbox_business_counter
+        account_id = user_id + 10_000
+        iban = f"NL00BUNQ{account_id:010d}"
+        return SandboxBusinessDTO(
+            display_name=display_name,
+            category=category,
+            bunq_user_id=user_id,
+            bunq_monetary_account_id=account_id,
+            iban_masked=redact_iban(iban),
+            api_key=f"sandbox_mock_business_{user_id}",
+            login_code=f"{user_id % 1_000_000:06d}",
+            status="active",
+            mode=self.mode,
+        )
 
     def request_sandbox_topup(
         self,

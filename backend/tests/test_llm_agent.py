@@ -23,13 +23,13 @@ def test_execute_add_manual_transaction_records_real_spend(db_session: Session):
         db_session,
         trip,
         [
-            (BucketCategory.FOOD, Decimal("300.00"), "Food & drinks"),
-            (BucketCategory.TRANSPORT, Decimal("100.00"), "Transport"),
-            (BucketCategory.ACCOMMODATION, Decimal("300.00"), "Accommodation"),
-            (BucketCategory.ACTIVITIES, Decimal("100.00"), "Activities"),
-            (BucketCategory.SHOPPING, Decimal("50.00"), "Shopping"),
-            (BucketCategory.EMERGENCY, Decimal("100.00"), "Emergency buffer"),
-            (BucketCategory.OTHER, Decimal("50.00"), "Other"),
+            ("Food & drinks", Decimal("300.00"), BucketCategory.FOOD),
+            ("Transport", Decimal("100.00"), BucketCategory.TRANSPORT),
+            ("Accommodation", Decimal("300.00"), BucketCategory.ACCOMMODATION),
+            ("Activities", Decimal("100.00"), BucketCategory.ACTIVITIES),
+            ("Shopping", Decimal("50.00"), BucketCategory.SHOPPING),
+            ("Emergency buffer", Decimal("100.00"), BucketCategory.EMERGENCY),
+            ("Other", Decimal("50.00"), BucketCategory.OTHER),
         ],
     )
     db_session.commit()

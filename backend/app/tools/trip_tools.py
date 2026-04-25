@@ -10,6 +10,47 @@ from ..services import trip_service
 from ._common import err, ok, open_session, require_trip
 
 
+def record_preference(
+    trip_id: int,
+    category: str,
+    preference: str,
+    context: str = "",
+) -> dict[str, Any]:
+    """Record a user preference inferred from a purchase decision or item choice.
+
+    Appends a structured entry to the trip notes under ## Preferences so
+    future recommendations can reflect stated tastes (e.g. prefers local
+    restaurants, avoids tourist traps, happy to walk instead of taxi).
+    """
+    preference = preference.strip()
+    if not preference:
+        return err("validation_error", "preference must not be empty")
+    category = category.strip() or "general"
+
+    with open_session() as session:
+        trip = require_trip(session, trip_id)
+        if not trip:
+            return err("not_found", f"trip {trip_id} not found")
+
+        from ..agent.memory import save_notes
+
+        agent_sess = trip_service.get_or_create_session(session, trip)
+        existing = (agent_sess.trip_notes or "").strip()
+
+        entry = f"- [{category}] {preference}"
+        if context:
+            entry += f" ({context})"
+
+        if "## Preferences" in existing:
+            updated = existing + f"\n{entry}"
+        else:
+            sep = "\n\n" if existing else ""
+            updated = existing + sep + f"## Preferences\n{entry}"
+
+        save_notes(session, trip, updated)
+        return ok({"trip_id": trip_id, "preference": preference, "category": category})
+
+
 def update_trip_notes(trip_id: int, notes: str) -> dict[str, Any]:
     """Write or replace the agent's freeform notes about this trip.
 

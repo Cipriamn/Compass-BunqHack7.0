@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     agent_provider: AgentProvider = AgentProvider.RULES
     anthropic_api_key: SecretStr = Field(default=SecretStr(""))
     openai_api_key: SecretStr = Field(default=SecretStr(""))
+    brave_search_api_key: SecretStr = Field(default=SecretStr(""))
 
     # --- demo knobs -----------------------------------------------------
     default_currency: str = "EUR"
@@ -72,11 +73,17 @@ class Settings(BaseSettings):
     def openai_api_key_value(self) -> str:
         return self.openai_api_key.get_secret_value()
 
+    def brave_search_api_key_value(self) -> str:
+        return self.brave_search_api_key.get_secret_value()
+
     def has_bunq_credentials(self) -> bool:
         return bool(self.bunq_api_key_value())
 
     def has_anthropic_credentials(self) -> bool:
         return bool(self.anthropic_api_key_value())
+
+    def has_brave_search_credentials(self) -> bool:
+        return bool(self.brave_search_api_key_value())
 
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

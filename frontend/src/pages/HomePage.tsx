@@ -1,3 +1,4 @@
+import { MapPin, Plane } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteTrip, listTrips } from "../api/trips";
 import type { Trip } from "../types";
@@ -107,8 +108,8 @@ export default function HomePage() {
 
               {/* Trip name */}
               <div className="mt-3 flex items-center gap-2">
-                <span className="w-6 h-6 rounded-full bg-bunq-accent flex items-center justify-center text-xs">
-                  ✈
+                <span className="w-6 h-6 rounded-full bg-bunq-accent flex items-center justify-center">
+                  <Plane className="h-3 w-3 text-white" aria-hidden />
                 </span>
                 <div>
                   <div className="font-semibold text-white">{activeTrip.name}</div>
@@ -196,7 +197,7 @@ function PastTripCard({
           )}
           {trip.destination && (
             <div className="text-xs text-bunq-accent/80 flex items-center gap-1 mt-0.5">
-              <span className="text-[10px]">📍</span>
+              <MapPin className="h-3 w-3" aria-hidden />
               {trip.destination}
             </div>
           )}

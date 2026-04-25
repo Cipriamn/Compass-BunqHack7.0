@@ -1,5 +1,6 @@
 import { PropsWithChildren, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { LayoutDashboard, Wallet, Plus } from "lucide-react";
 import { apiGet } from "../api/client";
 import { listTrips } from "../api/trips";
 import { useTripStore } from "../store/useTripStore";
@@ -13,27 +14,6 @@ interface Health {
   agent_provider: string;
   environment: string;
 }
-
-const IconDashboard = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-    <rect x="3" y="3" width="8" height="8" rx="1.5" />
-    <rect x="13" y="3" width="8" height="8" rx="1.5" />
-    <rect x="3" y="13" width="8" height="8" rx="1.5" />
-    <rect x="13" y="13" width="8" height="8" rx="1.5" />
-  </svg>
-);
-
-const IconFinances = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-    <path d="M21 4H3a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1zm-1 8H4v-2h16v2zm0-4H4V6h16v2z" />
-  </svg>
-);
-
-const IconPlus = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-    <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" fill="none" />
-  </svg>
-);
 
 export default function Layout({ children }: PropsWithChildren) {
   const queryClient = useQueryClient();
@@ -103,10 +83,10 @@ export default function Layout({ children }: PropsWithChildren) {
   }, [hash]);
 
   const navItems = [
-    { label: "Dashboard", icon: <IconDashboard />, onClick: goHome, active: activeTab === "Dashboard" },
+    { label: "Dashboard", icon: <LayoutDashboard className="h-4 w-4" aria-hidden />, onClick: goHome, active: activeTab === "Dashboard" },
     {
       label: "Finances",
-      icon: <IconFinances />,
+      icon: <Wallet className="h-4 w-4" aria-hidden />,
       onClick: goToFinances,
       active: activeTab === "Finances",
     },
@@ -169,9 +149,9 @@ export default function Layout({ children }: PropsWithChildren) {
         <div className="px-3 pb-3">
           <button
             onClick={() => requestNewTrip()}
-            className="w-full flex items-center justify-center gap-2 rounded-xl bg-bunq-accent text-white px-3 py-2.5 text-sm font-semibold transition hover:bg-orange-500 active:scale-[0.98]"
+            className="w-full flex items-center justify-center gap-2 rounded-xl bg-bunq-accent text-zinc-900 px-3 py-2.5 text-sm font-semibold transition hover:brightness-90 active:scale-[0.98]"
           >
-            <IconPlus />
+            <Plus className="h-4 w-4" aria-hidden />
             New Trip
           </button>
         </div>

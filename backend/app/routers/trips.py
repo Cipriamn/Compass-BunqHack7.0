@@ -121,10 +121,8 @@ def build_buckets(
     if trip.total_budget is None:
         raise HTTPException(status_code=400, detail="set total_budget before building buckets")
     overrides = None
-    if payload.allocations:
-        overrides = [
-            (a.category, a.allocated, a.name) for a in payload.allocations
-        ]
+    if payload.buckets:
+        overrides = [(a.name, a.allocated, a.category) for a in payload.buckets]
     buckets = budget_service.build_buckets_for_trip(session, trip, overrides)
     session.commit()
     return [BucketRead.model_validate(b) for b in buckets]
