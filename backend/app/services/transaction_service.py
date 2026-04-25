@@ -102,58 +102,52 @@ def ingest_from_bunq(
 def simulate_one_incoming(session: Session, trip: Trip) -> Transaction:
     """Simulate a single bunq payment arriving right now.
 
-    Mimics the shape of a real bunq webhook-triggered ingest: picks a
-    realistic merchant and amount for one of the trip's existing buckets,
-    marks the source as BUNQ, and stamps it with the current time so it
-    appears at the top of Recent Transactions.
+    Mimics a real bunq webhook: picks a merchant from a mixed pool (some
+    keyword-matchable, some deliberately ambiguous), runs the full
+    categorization pipeline (keyword → LLM fallback), then links to the
+    matching bucket. llm_categorized reflects whether Haiku was needed.
     """
     import uuid as _uuid
 
-    _MERCHANTS: dict[BucketCategory, list[tuple[str, float, float]]] = {
-        BucketCategory.FOOD: [
-            ("Tapas 24", 12, 48),
-            ("Café de l'Acadèmia", 18, 55),
-            ("La Paradeta", 22, 60),
-            ("Pans & Company", 6, 14),
-            ("Gelato Giovanni", 3, 9),
-            ("Cervecería Catalana", 15, 45),
-        ],
-        BucketCategory.TRANSPORT: [
-            ("TMB Metro", 2.40, 2.40),
-            ("Uber BCN", 8, 22),
-            ("Barcelona Taxi", 10, 30),
-            ("Renfe Rodalies", 3, 9),
-        ],
-        BucketCategory.ACTIVITIES: [
-            ("Sagrada Família Tickets", 26, 36),
-            ("Park Güell", 10, 10),
-            ("Flamenco Cordobes", 45, 75),
-            ("Museu Picasso", 12, 14),
-        ],
-        BucketCategory.SHOPPING: [
-            ("Zara Passeig de Gràcia", 25, 90),
-            ("El Corte Inglés", 30, 120),
-            ("Mercat de la Boqueria", 8, 30),
-            ("Mango", 20, 80),
-        ],
-        BucketCategory.ACCOMMODATION: [
-            ("Hotel Arts Barcelona", 180, 300),
-            ("Airbnb Eixample", 90, 160),
-        ],
-        BucketCategory.EMERGENCY: [
-            ("Farmàcia Clot", 12, 45),
-            ("Clínica Rápida BCN", 60, 180),
-        ],
-        BucketCategory.OTHER: [
-            ("Vodafone ES Roaming", 5, 15),
-            ("ATM Withdrawal", 20, 100),
-            ("CaixaBank Fee", 2, 5),
-        ],
-    }
+    # Flat pool of (merchant_name, low, high).
+    # ~half are recognisable by keywords; the rest are realistic but
+    # ambiguous so the LLM fallback actually gets exercised in demos.
+    _POOL: list[tuple[str, float, float]] = [
+        # keyword-matchable
+        ("Tapas 24", 12, 48),
+        ("Uber BCN", 8, 22),
+        ("Sagrada Família Tickets", 26, 36),
+        ("Zara Passeig de Gràcia", 25, 90),
+        ("Farmàcia Clot", 12, 45),
+        ("Hotel Arts Barcelona", 180, 300),
+        ("Gelato Giovanni", 3, 9),
+        ("Café de l'Acadèmia", 18, 55),
+        ("TMB Metro", 2.40, 2.40),
+        ("Museu Picasso", 12, 14),
+        # ambiguous — need LLM
+        ("Consum", 8, 35),           # Spanish supermarket
+        ("Lidl Sant Antoni", 10, 40),
+        ("Decathlon Glòries", 20, 90),
+        ("Fnac Triangle", 15, 80),
+        ("Bicing", 2, 6),            # Barcelona bike-share
+        ("Tram T4", 2.40, 2.40),     # Barcelona tram
+        ("Primark Portal de l'Àngel", 15, 70),
+        ("Cortefiel", 20, 75),
+        ("Veritas Bio", 10, 35),     # organic grocery
+        ("Mercantic", 5, 40),        # antique market
+        ("Punt de Trobada", 8, 25),  # local eatery
+        ("CaixaBank ATM", 20, 100),
+    ]
 
     rng = random.Random()
+    merchant_name, low, high = rng.choice(_POOL)
+    amount = Decimal(f"{rng.uniform(low, high):.2f}")
 
-    # Prefer categories that have a bucket with remaining budget.
+    # Let the categorization pipeline decide (keyword first, LLM fallback).
+    category, llm_used = categorization_service.categorize_with_llm_fallback(
+        merchant_name, merchant_name
+    )
+
     buckets = session.exec(select(Bucket).where(Bucket.trip_id == trip.id)).all()
     if not buckets:
         raise ValueError("trip has no buckets — build buckets first")
@@ -163,18 +157,7 @@ def simulate_one_incoming(session: Session, trip: Trip) -> Transaction:
         if b.category not in bucket_map:
             bucket_map[b.category] = b
 
-    candidates = [
-        cat for cat, b in bucket_map.items()
-        if cat in _MERCHANTS
-    ]
-    if not candidates:
-        candidates = [BucketCategory.OTHER]
-
-    category = rng.choice(candidates)
-    bucket = bucket_map.get(category)
-    merchant_options = _MERCHANTS.get(category, [("Merchant", 5, 50)])
-    merchant_name, low, high = rng.choice(merchant_options)
-    amount = Decimal(f"{rng.uniform(low, high):.2f}")
+    bucket = bucket_map.get(category) or bucket_map.get(BucketCategory.OTHER)
 
     tx = Transaction(
         trip_id=trip.id,  # type: ignore[arg-type]
@@ -186,10 +169,9 @@ def simulate_one_incoming(session: Session, trip: Trip) -> Transaction:
         occurred_at=datetime.now(tz=timezone.utc),
         category=category,
         source=TransactionSource.BUNQ,
-        # Use a random negative int as a fake bunq payment ID so
-        # de-duplication logic never confuses it with a real payment.
         bunq_payment_id=-(abs(hash(_uuid.uuid4())) % (10 ** 9)),
         counterparty_iban_masked=f"NL{rng.randint(10,99)}BUNQ{rng.randint(1000,9999)}",
+        llm_categorized=llm_used,
     )
     session.add(tx)
     session.flush()

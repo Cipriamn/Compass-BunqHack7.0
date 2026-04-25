@@ -126,13 +126,26 @@ def build_buckets_for_trip(
     if not buckets:
         return []
 
+    # Merge multiple entries that share the same category into one bucket.
+    # The first name wins; allocations are summed.
+    merged: dict[BucketCategory, tuple[str, Decimal]] = {}
+    order: list[BucketCategory] = []
+    for name, allocated, category in buckets:
+        if category not in merged:
+            merged[category] = (name, _round(allocated))
+            order.append(category)
+        else:
+            prev_name, prev_alloc = merged[category]
+            merged[category] = (prev_name, _round(prev_alloc + allocated))
+
     created: list[Bucket] = []
-    for idx, (name, allocated, category) in enumerate(buckets):
+    for idx, category in enumerate(order):
+        name, allocated = merged[category]
         bucket = Bucket(
             trip_id=trip.id,  # type: ignore[arg-type]
             name=name,
             category=category,
-            allocated=_round(allocated),
+            allocated=allocated,
             sort_order=idx,
         )
         session.add(bucket)
