@@ -76,5 +76,5 @@ location_router = APIRouter(prefix="/api/location", tags=["location"])
 
 
 @location_router.post("/detect", response_model=LocationDetectResponse)
-def detect() -> LocationDetectResponse:
-    return location_service.detect_current_location()
+def detect(ip: str | None = None) -> LocationDetectResponse:
+    return location_service.detect_current_location(ip=ip)

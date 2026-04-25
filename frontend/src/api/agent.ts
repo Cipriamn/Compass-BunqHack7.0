@@ -9,6 +9,10 @@ export function getChecklist(tripId: number) {
   return apiGet<Checklist>(`/api/trips/${tripId}/agent/checklist`);
 }
 
+export function getSuggestions(tripId: number) {
+  return apiGet<{ suggestions: string[] }>(`/api/trips/${tripId}/agent/suggestions`);
+}
+
 export function sendChat(tripId: number, message: string, files: File[] = []) {
   const form = new FormData();
   form.set("message", message);

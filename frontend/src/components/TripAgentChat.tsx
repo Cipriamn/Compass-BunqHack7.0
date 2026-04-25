@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Calendar, CreditCard, MapPin, Paperclip } from "lucide-react";
-import { getChecklist, getMessages, sendChat } from "../api/agent";
+import { getMessages, getSuggestions, sendChat } from "../api/agent";
 import type { AgentMessage, Checklist, Trip } from "../types";
 import UploadDropzone from "./UploadDropzone";
 
@@ -85,14 +85,12 @@ export default function TripAgentChat({
     });
   }, [messages.length, pending]);
 
-  const suggestions = useMemo(
-    () => [
-      "Can I afford a €60 dinner tonight?",
-      "Move €30 from Shopping to Food.",
-      "Add a planned museum ticket for €25.",
-    ],
-    [],
-  );
+  const suggestionsQuery = useQuery({
+    queryKey: ["trip", tripId, "suggestions"],
+    queryFn: () => getSuggestions(tripId),
+    staleTime: 30_000,
+  });
+  const suggestions: string[] = suggestionsQuery.data?.suggestions ?? [];
 
   const startRecording = async () => {
     setRecordingError(null);
@@ -144,6 +142,7 @@ export default function TripAgentChat({
       queryClient.invalidateQueries({ queryKey: ["trip", tripId, "messages"] });
       queryClient.invalidateQueries({ queryKey: ["trip", tripId, "dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["trip", tripId, "checklist"] });
+      queryClient.invalidateQueries({ queryKey: ["trip", tripId, "suggestions"] });
       setMessage("");
       setFiles([]);
     } catch {
@@ -185,7 +184,7 @@ export default function TripAgentChat({
       <div className="border-t border-white/[0.08] px-4 py-3 space-y-2 bg-bunq-soft/50">
         {/* Quick suggestions */}
         <div className="flex flex-wrap gap-1.5">
-          {suggestions.map((s) => (
+          {suggestions.map((s: string) => (
             <button
               key={s}
               type="button"

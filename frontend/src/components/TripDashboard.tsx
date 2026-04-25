@@ -5,6 +5,7 @@ import { getDashboard, syncTransactions } from "../api/trips";
 import { ApiError } from "../api/client";
 import type { BucketCategory, TripDashboard as Dashboard, Transaction } from "../types";
 import BucketEditor from "./BucketEditor";
+import BunqTravelFeatures from "./BunqTravelFeatures";
 import PlannedExpenses from "./PlannedExpenses";
 import { CategoryIcon } from "./Icon";
 
@@ -238,6 +239,8 @@ export default function TripDashboard({ tripId }: Props) {
           </div>
         </div>
       </div>
+
+      <BunqTravelFeatures />
 
       <div id="finances-section" className="space-y-6">
         {/* Budget editor */}
