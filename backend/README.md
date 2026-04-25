@@ -14,11 +14,6 @@ uvicorn app.main:app --reload
 
 Swagger UI: http://localhost:8000/docs
 
-Image OCR also needs the system `tesseract` binary when you run the
-backend directly on your host machine. If you want OCR without a
-host-level install, use the Docker Compose path from the repo root —
-the backend container already installs Tesseract.
-
 ## Configuration
 
 All settings load from environment variables or `backend/.env`
