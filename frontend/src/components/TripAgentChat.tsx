@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Calendar, CreditCard, MapPin, Paperclip } from "lucide-react";
+import { Calendar, CreditCard, MapPin, Paperclip, Send } from "lucide-react";
 import { getMessages, getSuggestions, sendChat } from "../api/agent";
 import type { AgentMessage, Checklist, Trip } from "../types";
 import UploadDropzone from "./UploadDropzone";
@@ -196,8 +196,6 @@ export default function TripAgentChat({
           ))}
         </div>
 
-        <UploadDropzone onFiles={(f) => setFiles((curr) => [...curr, ...f])} disabled={pending} />
-
         {files.length > 0 && (
           <ul className="text-xs text-white/60 space-y-0.5">
             {files.map((f, i) => (
@@ -240,6 +238,7 @@ export default function TripAgentChat({
             }}
           />
           <div className="flex flex-col gap-2 self-end">
+            <UploadDropzone onFiles={(f) => setFiles((curr) => [...curr, ...f])} disabled={pending} />
             <button
               type="button"
               title={isRecording ? "Stop recording" : "Record voice message"}
@@ -254,11 +253,18 @@ export default function TripAgentChat({
               {isRecording ? <StopIcon /> : <MicIcon />}
             </button>
             <button
-              className="btn-primary px-5 py-2.5 text-sm"
+              type="button"
+              title="Send"
+              aria-label="Send"
+              className="flex items-center justify-center w-10 h-10 rounded-xl bg-white text-black border border-white/30 transition-colors hover:bg-white/90 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
               onClick={send}
               disabled={pending || isRecording}
             >
-              {pending ? "…" : "Send"}
+              {pending ? (
+                <span className="text-xs">…</span>
+              ) : (
+                <Send className="h-4 w-4" aria-hidden />
+              )}
             </button>
           </div>
         </div>
