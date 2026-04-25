@@ -18,7 +18,7 @@ from ..models import (
     Transaction,
     TransactionSource,
 )
-from . import categorization_service
+from . import categorization_service, sandbox_business_service
 
 
 def _bucket_index(session: Session, trip_id: int) -> dict[BucketCategory, Bucket]:
@@ -127,13 +127,19 @@ def simulate_transactions(
     }
 
     buckets = _bucket_index(session, trip.id)  # type: ignore[arg-type]
+    sandbox_businesses = sandbox_business_service.businesses_by_category(session)
     now = datetime.now(tz=timezone.utc)
     created: list[Transaction] = []
     for _ in range(max(1, min(count, 50))):
         category = rng.choice(categories)
         low, high = ranges[category]
         amount = Decimal(f"{rng.uniform(low, high):.2f}")
-        merchant = rng.choice(merchants[category])
+        business = None
+        if sandbox_businesses.get(category):
+            business = rng.choice(sandbox_businesses[category])
+            merchant = business.display_name
+        else:
+            merchant = rng.choice(merchants[category])
         tx = Transaction(
             trip_id=trip.id,  # type: ignore[arg-type]
             bucket_id=buckets.get(category).id if buckets.get(category) else None,
@@ -144,8 +150,16 @@ def simulate_transactions(
             occurred_at=now - timedelta(hours=rng.randint(0, 72)),
             category=category,
             source=TransactionSource.SIMULATED,
+            counterparty_iban_masked=business.iban_masked if business else None,
+            note=(
+                f"Sandbox business account #{business.id}"
+                if business and business.id is not None
+                else None
+            ),
         )
         session.add(tx)
+        if business:
+            sandbox_business_service.mark_used(session, business, tx.occurred_at)
         created.append(tx)
     session.flush()
     return created

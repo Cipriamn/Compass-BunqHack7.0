@@ -52,6 +52,14 @@ class TransactionSource(str, Enum):
     SIMULATED = "simulated"
 
 
+def _mask_secret(value: str | None) -> str | None:
+    if not value:
+        return None
+    if len(value) <= 10:
+        return "***"
+    return f"{value[:6]}...{value[-4:]}"
+
+
 # ---------------------------------------------------------------------------
 # Trip
 # ---------------------------------------------------------------------------
@@ -146,6 +154,27 @@ class Transaction(SQLModel, table=True):
     note: Optional[str] = None
 
     trip: "Trip" = Relationship(back_populates="transactions")
+
+
+class SandboxBusinessAccount(SQLModel, table=True):
+    """Local handle for disposable bunq Sandbox merchant identities."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    display_name: str = Field(index=True, max_length=120)
+    category: BucketCategory = Field(default=BucketCategory.OTHER, index=True)
+    bunq_user_id: Optional[int] = Field(default=None, index=True)
+    bunq_monetary_account_id: Optional[int] = Field(default=None, index=True)
+    iban_masked: Optional[str] = None
+    api_key: Optional[str] = None
+    login_code: Optional[str] = None
+    status: str = Field(default="created", index=True, max_length=40)
+    mode: str = Field(default="mock", index=True, max_length=20)
+    created_at: datetime = Field(default_factory=_utcnow)
+    last_used_at: Optional[datetime] = None
+
+    @property
+    def api_key_masked(self) -> str | None:
+        return _mask_secret(self.api_key)
 
 
 class Upload(SQLModel, table=True):

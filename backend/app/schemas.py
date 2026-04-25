@@ -206,6 +206,35 @@ class SyncBunqRequest(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# bunq Sandbox businesses
+# ---------------------------------------------------------------------------
+
+
+class SandboxBusinessCreateRequest(BaseModel):
+    count: int = Field(default=12, ge=1, le=100)
+    categories: list[BucketCategory] | None = None
+    seed: int | None = None
+    persist: bool = True
+
+
+class SandboxBusinessRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int | None
+    display_name: str
+    category: BucketCategory
+    bunq_user_id: int | None
+    bunq_monetary_account_id: int | None
+    iban_masked: str | None
+    api_key_masked: str | None
+    login_code: str | None
+    status: str
+    mode: str
+    created_at: datetime
+    last_used_at: datetime | None
+
+
+# ---------------------------------------------------------------------------
 # Agent
 # ---------------------------------------------------------------------------
 
