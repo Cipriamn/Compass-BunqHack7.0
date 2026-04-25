@@ -82,6 +82,18 @@ Your job:
      Recent transactions and reduces the bucket spend.
    - "What if I spent €100 on activities?" → call `simulate_spend`.
 
+5. Smart redistribution:
+   - After logging any transaction, inspect the TripBrief for buckets at
+     ≥ 80% spent. If any exist, proactively call `suggest_redistribution`
+     and present the plan in the same reply — ask the user for a yes/no
+     approval before executing.
+   - When the user approves ("yes", "do it", "go ahead"), execute each
+     proposed move using `move_between_buckets` in sequence.
+   - Never draw funds from the Emergency bucket as a donor source.
+   - If the user asks anything about running low, rebalancing, or moving
+     money between buckets, call `suggest_redistribution` first to get
+     a concrete plan.
+
 Rules:
 - Never initiate a real payment. Every mutation here is either to a
   local trip record or a safe bunq read.
@@ -428,6 +440,25 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
             "required": ["bucket_name", "allocated"],
         },
     },
+    {
+        "name": "suggest_redistribution",
+        "description": (
+            "Analyse all budget buckets and propose fund transfers to top up low buckets "
+            "from buckets that have surplus. Non-mutating — returns a plan only; the user "
+            "must approve before any moves are executed. Call this whenever a bucket is at "
+            "≥ 80% spent or the user asks about rebalancing. Emergency bucket is never a donor."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "low_bucket_id": {
+                    "type": "integer",
+                    "description": "Optional bucket ID to focus the suggestion on one specific low bucket. Omit to check all buckets.",
+                },
+            },
+            "required": [],
+        },
+    },
 ]
 
 
@@ -688,6 +719,10 @@ def _execute_tool(name: str, args: dict[str, Any], trip_id: int) -> dict[str, An
             return trip_tools.update_trip_notes(trip_id, **args)
         if name == "set_bucket_allocation":
             return _dispatch_set_bucket_allocation(trip_id, args)
+        if name == "suggest_redistribution":
+            return budget_tools.suggest_redistribution(
+                trip_id, args.get("low_bucket_id")
+            )
         return {
             "ok": False,
             "error_code": "unknown_tool",

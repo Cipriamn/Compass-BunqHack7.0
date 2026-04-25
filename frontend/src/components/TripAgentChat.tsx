@@ -65,6 +65,7 @@ export default function TripAgentChat({
       "Can I afford a €60 dinner tonight?",
       "Move €30 from Shopping to Food.",
       "Add a planned museum ticket for €25.",
+      "I might be running low on some buckets. Can you suggest a redistribution plan?",
     ],
     [],
   );

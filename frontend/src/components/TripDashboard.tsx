@@ -5,6 +5,7 @@ import { ApiError } from "../api/client";
 import type { BucketCategory, TripDashboard as Dashboard, Transaction } from "../types";
 import BucketEditor from "./BucketEditor";
 import PlannedExpenses from "./PlannedExpenses";
+import { useTripStore } from "../store/useTripStore";
 
 interface Props {
   tripId: number;
@@ -42,6 +43,7 @@ const CATEGORY_ICON: Record<BucketCategory, string> = {
 
 export default function TripDashboard({ tripId }: Props) {
   const queryClient = useQueryClient();
+  const openChat = useTripStore((s) => s.openChat);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["trip", tripId, "dashboard"],
     queryFn: () => getDashboard(tripId),
@@ -102,7 +104,16 @@ export default function TripDashboard({ tripId }: Props) {
       {/* Alerts */}
       {dashboard.alerts.length > 0 && (
         <div className="card bg-bunq-amber/10 border-bunq-amber/30 space-y-1">
-          <div className="font-semibold text-bunq-amber text-sm">Heads up</div>
+          <div className="flex items-center justify-between">
+            <div className="font-semibold text-bunq-amber text-sm">Heads up</div>
+            <button
+              type="button"
+              onClick={openChat}
+              className="text-xs text-bunq-amber/80 hover:text-bunq-amber underline underline-offset-2 transition-colors"
+            >
+              Suggest rebalancing →
+            </button>
+          </div>
           <ul className="list-disc list-inside text-sm text-white/70">
             {dashboard.alerts.map((a) => (
               <li key={a}>{a}</li>

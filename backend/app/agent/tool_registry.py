@@ -34,6 +34,11 @@ _SPECS: list[ToolSpec] = [
     ToolSpec("build_buckets", "Build default buckets from trip parameters.", budget_tools.build_buckets),
     ToolSpec("move_between_buckets", "Transfer allocation between buckets.", budget_tools.move_between_buckets),
     ToolSpec("set_bucket_allocation", "Override one bucket's allocation.", budget_tools.set_bucket_allocation),
+    ToolSpec(
+        "suggest_redistribution",
+        "Analyse budget buckets and propose fund transfers to top up low buckets from surplus ones. Non-mutating — presents a plan for user approval.",
+        budget_tools.suggest_redistribution,
+    ),
     # Transaction tools
     ToolSpec("add_planned_expense", "Add a planned expense.", transaction_tools.add_planned_expense),
     ToolSpec("add_manual_transaction", "Record a manual transaction.", transaction_tools.add_manual_transaction),
