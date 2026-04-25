@@ -74,6 +74,15 @@ _FULL_MONTH_RANGE_RE = re.compile(
     r"(?:,\s*(\d{4}))?\b",
     re.IGNORECASE,
 )
+# "starts/start/beginning dec 21 ... ends/end/ending dec 31"
+_STARTS_ENDS_RE = re.compile(
+    r"\bstart(?:s|ing)?\s+(" + "|".join(_MONTHS.keys()) + r")\s+(\d{1,2})"
+    r"(?:,?\s*\d{4})?"
+    r".*?"
+    r"\bend(?:s|ing)?\s+(" + "|".join(_MONTHS.keys()) + r")\s+(\d{1,2})"
+    r"(?:,?\s*(\d{4}))?",
+    re.IGNORECASE | re.DOTALL,
+)
 
 _SPENDING_STYLE: list[tuple[SpendingStyle, tuple[str, ...]]] = [
     # Check the less-ambiguous styles first. "budget" matches the word
@@ -214,37 +223,68 @@ def extract_from_text(text: str, *, today: date | None = None) -> ExtractedFacts
 # ---------------------------------------------------------------------------
 
 
+_PLACE_WORD = r"[A-Za-zÀ-ſ][A-Za-zÀ-ſ]+"
+_PLACE_PHRASE = r"(?:" + _PLACE_WORD + r")(?:[ \t]+" + _PLACE_WORD + r"){0,3}"
+
 _DEST_PATTERNS = [
+    # "going to", "trip to", "fly to", "wanna go to", etc. — case-insensitive
     re.compile(
-        r"\b(?:to|in|visit(?:ing)?|going to|headed to|heading to|flying to|trip to|travel(?:ling)? to)"
-        r"\s+([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})"
+        r"\b(?:to|in|visit(?:ing)?|going\s+to|headed\s+to|heading\s+to|flying\s+to"
+        r"|trip\s+to|travel(?:ling)?\s+to|wanna\s+go\s+to|want\s+to\s+go\s+to"
+        r"|go\s+on\s+a\s+trip\s+to|a\s+trip\s+to)"
+        r"\s+(" + _PLACE_PHRASE + r")",
+        re.IGNORECASE,
     ),
     re.compile(
-        r"\bdestination[:\s-]+([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})",
+        r"\bdestination[:\s-]+(" + _PLACE_PHRASE + r")",
         re.IGNORECASE,
     ),
     # Itinerary arrow: "Amsterdam -> Barcelona", "AMS → BCN", etc.
-    re.compile(r"(?:->|→|—>)\s*([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})"),
+    re.compile(r"(?:->|→|—>)\s*(" + _PLACE_PHRASE + r")"),
     # Travel nouns immediately followed by a place: "flight Barcelona",
     # "hotel Barcelona", "boarding pass Barcelona".
     re.compile(
         r"\b(?:flight|hotel|booking|boarding|itinerary|airbnb|airport|stay(?:ing)?)"
-        r"\s+(?:to\s+|in\s+|at\s+)?([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,3})",
+        r"\s+(?:to\s+|in\s+|at\s+)?(" + _PLACE_PHRASE + r")",
         re.IGNORECASE,
     ),
 ]
+
+# Single-word or short bare place-name response (used as a fallback when
+# the agent has already asked "Where are you going?").
+_BARE_PLACE_RE = re.compile(
+    r"^\s*([A-Z][A-Za-zÀ-ſ]+(?:[ \t]+[A-Z][A-Za-zÀ-ſ]+){0,2})\s*[.!]?\s*$"
+)
 
 
 def _extract_destination(text: str) -> str | None:
     for pattern in _DEST_PATTERNS:
         match = pattern.search(text)
         if match:
-            cand = match.group(1).strip().rstrip(".,;")
+            cand = match.group(1).strip().rstrip(".,;").title()
             # Skip obvious false positives like months/days.
             if cand.lower() in _MONTHS:
                 continue
             return cand
     return None
+
+
+def _extract_bare_destination(text: str) -> str | None:
+    """Return a destination only when the whole message is a place name.
+
+    Used in the rules agent when the destination checklist item is still
+    pending and the user replies with just a city/country name.
+    """
+    m = _BARE_PLACE_RE.match(text.strip())
+    if not m:
+        return None
+    cand = m.group(1).strip()
+    # Reject common single words that aren't destinations.
+    _REJECTS = {"yes", "no", "ok", "okay", "sure", "thanks", "hi", "hello",
+                "none", "skip", "um", "uh", "hmm", "maybe", "right", "great"}
+    if cand.lower() in _REJECTS or cand.lower() in _MONTHS:
+        return None
+    return cand
 
 
 def _extract_date_range(text: str, *, today: date) -> tuple[date | None, date | None]:
@@ -274,6 +314,18 @@ def _extract_date_range(text: str, *, today: date) -> tuple[date | None, date | 
         year = today.year if month >= today.month else today.year + 1
         d1 = _safe_date(year, month, int(m.group(2)))
         d2 = _safe_date(year, month, int(m.group(3)))
+        if d1 and d2:
+            return d1, d2
+
+    m = _STARTS_ENDS_RE.search(text)
+    if m:
+        y = int(m.group(5)) if m.group(5) else today.year
+        m1 = _MONTHS[m.group(1).lower()]
+        m2 = _MONTHS[m.group(3).lower()]
+        y1 = y if m1 >= today.month else today.year + 1
+        y2 = y if m2 >= today.month else today.year + 1
+        d1 = _safe_date(y1, m1, int(m.group(2)))
+        d2 = _safe_date(y2, m2, int(m.group(4)))
         if d1 and d2:
             return d1, d2
 

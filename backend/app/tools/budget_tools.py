@@ -104,3 +104,43 @@ def set_bucket_allocation(trip_id: int, bucket_id: int, allocated: float | str) 
         session.add(bucket)
         session.flush()
         return ok({"bucket": BucketRead.model_validate(bucket).model_dump(mode="json")})
+
+
+def suggest_redistribution(
+    trip_id: int, low_bucket_id: int | None = None
+) -> dict[str, Any]:
+    """Analyse budget buckets and propose fund transfers to top up low buckets.
+
+    Non-mutating — returns a plan for user approval only.
+    ``low_bucket_id`` optionally focuses the suggestion on one specific bucket.
+    """
+    with open_session() as session:
+        trip = require_trip(session, trip_id)
+        if not trip:
+            return err("not_found", f"trip {trip_id} not found")
+        plan = budget_service.compute_redistribution_suggestions(
+            session, trip, low_bucket_id=low_bucket_id
+        )
+        return ok({
+            "has_suggestions": plan.has_suggestions,
+            "needy": [
+                {
+                    "id": s.bucket.id,
+                    "name": s.bucket.name,
+                    "percent_spent": s.percent_spent,
+                    "remaining": str(s.remaining),
+                    "allocated": str(s.bucket.allocated),
+                }
+                for s in plan.needy_buckets
+            ],
+            "proposed_moves": [
+                {
+                    "from_bucket_id": m.from_bucket_id,
+                    "from_bucket_name": m.from_bucket_name,
+                    "to_bucket_id": m.to_bucket_id,
+                    "to_bucket_name": m.to_bucket_name,
+                    "amount": str(m.amount),
+                }
+                for m in plan.proposed_moves
+            ],
+        })

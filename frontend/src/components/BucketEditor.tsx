@@ -9,6 +9,7 @@ interface Props {
   buckets: BucketSummary[];
   currency: string;
   totalBudget: number;
+  totalSpent?: number;
 }
 
 const CATEGORY_COLOR: Record<BucketCategory, string> = {
@@ -31,11 +32,6 @@ const CATEGORY_BG: Record<BucketCategory, string> = {
   other: "bg-white/10",
 };
 
-/**
- * Redistribute allocations proportionally when one bucket changes.
- * The sum of all allocations stays equal to `total`.
- * Other buckets shrink/grow proportionally; last one absorbs integer drift.
- */
 function redistribute(
   current: Record<number, number>,
   changedId: number,
@@ -53,7 +49,6 @@ function redistribute(
   const next: Record<number, number> = { ...current, [changedId]: clamped };
 
   if (othersSum <= 0) {
-    // All others are 0 — spread remaining evenly; last one takes the rest.
     const per = Math.floor(remaining / others.length);
     let leftover = remaining;
     others.forEach((id, i) => {
@@ -62,7 +57,6 @@ function redistribute(
       leftover -= per;
     });
   } else {
-    // Proportional: scale others to fill `remaining`.
     let assigned = 0;
     others.forEach((id, i) => {
       if (i < others.length - 1) {
@@ -78,7 +72,7 @@ function redistribute(
   return next;
 }
 
-export default function BucketEditor({ tripId, buckets, currency, totalBudget }: Props) {
+export default function BucketEditor({ tripId, buckets, currency, totalBudget, totalSpent = 0 }: Props) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,16 +87,20 @@ export default function BucketEditor({ tripId, buckets, currency, totalBudget }:
     Object.fromEntries(buckets.map((b) => [b.bucket.id, Math.round(Number(b.bucket.allocated))]));
 
   const [allocations, setAllocations] = useState<Record<number, number>>(fromProps);
-  // Ref so onMouseUp always reads the latest state without stale closure.
   const allocRef = useRef(allocations);
 
-  // Re-sync when server state changes (e.g. after a save).
   useEffect(() => {
     const fresh = fromProps();
     setAllocations(fresh);
     allocRef.current = fresh;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [buckets]);
+
+  const totalAllocated = Object.values(allocations).reduce((a, b) => a + b, 0);
+  const realRemaining = totalAllocated - totalSpent;
+  const overBudget = budget > 0 && totalAllocated > budget;
+  const unallocated = budget - totalAllocated;
+  const currencySymbol = currency === "EUR" ? "€" : currency;
 
   const handleChange = (id: number, raw: number) => {
     setAllocations((curr) => {
@@ -130,8 +128,6 @@ export default function BucketEditor({ tripId, buckets, currency, totalBudget }:
     }
   };
 
-  const totalAllocated = Object.values(allocations).reduce((a, b) => a + b, 0);
-
   return (
     <div className="space-y-4">
       <div className="text-[11px] font-semibold tracking-widest text-white/40 uppercase">
@@ -140,20 +136,27 @@ export default function BucketEditor({ tripId, buckets, currency, totalBudget }:
 
       {/* Total budget hero */}
       <div className="card bg-gradient-to-r from-bunq-soft to-bunq-surface-high">
-        <div className="text-[11px] text-white/40 uppercase tracking-wide mb-1">Total Allocated</div>
-        <div className="text-3xl font-bold text-white">
-          {currency === "EUR" ? "€" : currency}{totalAllocated.toFixed(0)}
+        <div className="text-[11px] text-white/40 uppercase tracking-wide mb-1">Remaining to spend</div>
+        <div className={`text-3xl font-bold ${overBudget ? "text-bunq-danger" : "text-white"}`}>
+          {currencySymbol}{realRemaining.toFixed(2)}
+          {budget > 0 && (
+            <span className="text-base font-normal text-white/40"> of {currencySymbol}{budget.toFixed(2)}</span>
+          )}
         </div>
-        {budget > 0 && (
-          <div className="mt-1 text-xs text-white/40">
-            of {currency === "EUR" ? "€" : currency}{budget.toFixed(0)} budget
-            {totalAllocated !== budget && (
-              <span className="ml-2 text-bunq-amber">
-                ({budget - totalAllocated > 0 ? "+" : ""}{(budget - totalAllocated).toFixed(0)} unallocated)
-              </span>
-            )}
-          </div>
-        )}
+        <div className="flex items-center gap-4 mt-2 text-xs">
+          {totalSpent > 0 && (
+            <span className="text-white/40">{currencySymbol}{totalSpent.toFixed(2)} spent</span>
+          )}
+          {overBudget ? (
+            <span className="text-bunq-danger font-medium">
+              {currencySymbol}{Math.abs(budget - totalAllocated).toFixed(2)} over budget
+            </span>
+          ) : unallocated > 0.01 ? (
+            <span className="text-white/40">
+              {currencySymbol}{unallocated.toFixed(2)} unassigned
+            </span>
+          ) : null}
+        </div>
       </div>
 
       {/* Bucket sliders 2-column grid */}
@@ -167,19 +170,31 @@ export default function BucketEditor({ tripId, buckets, currency, totalBudget }:
           const pctOfBudget = budget > 0 ? Math.round((allocated / budget) * 100) : 0;
           const fillPct = budget > 0 ? (allocated / budget) * 100 : 0;
 
+          const spent = Number(b.spent);
+          const remaining = allocated - spent;
+          const pctSpent = allocated > 0 ? (spent / allocated) * 100 : 0;
+          const isLow = pctSpent >= 80;
+
           return (
             <div key={id} className="card space-y-3">
               <div className="flex items-start justify-between">
                 <span className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center`}>
                   <CategoryIcon category={cat} className="h-4 w-4" />
                 </span>
-                <div className="text-lg font-bold text-white">
-                  {currency === "EUR" ? "€" : currency}{allocated}
+                <div className="text-right">
+                  <div className={`text-lg font-bold ${isLow ? "text-bunq-danger" : "text-white"}`}>
+                    {currencySymbol}{remaining.toFixed(2)} left
+                  </div>
+                  <div className="text-[11px] text-white/30">
+                    of {currencySymbol}{allocated.toFixed(0)} budgeted
+                  </div>
                 </div>
               </div>
               <div>
                 <div className="text-sm font-medium text-white">{b.bucket.name}</div>
-                <div className="text-xs text-white/40">{pctOfBudget}% of budget</div>
+                <div className="text-xs text-white/40">
+                  {pctSpent.toFixed(0)}% spent · {pctOfBudget}% of total budget
+                </div>
               </div>
               <input
                 type="range"
@@ -201,9 +216,7 @@ export default function BucketEditor({ tripId, buckets, currency, totalBudget }:
               />
               <div className="flex justify-between text-[11px] text-white/30">
                 <span>0</span>
-                <span className="text-white/50">
-                  {b.remaining} {currency} remaining
-                </span>
+                <span>{currencySymbol}{budget.toFixed(0)} max</span>
               </div>
             </div>
           );

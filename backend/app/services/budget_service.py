@@ -6,12 +6,14 @@ can understand at a glance. Real product would learn from past trips.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable
 
 from sqlmodel import Session, select
 
 from ..models import Bucket, BucketCategory, SpendingStyle, Trip
+from ..schemas import BucketSummary
 
 # Human labels for each category.
 CATEGORY_LABELS: dict[BucketCategory, str] = {
@@ -144,10 +146,32 @@ def build_buckets_for_trip(
         merged[BucketCategory.OTHER] = (CATEGORY_LABELS[BucketCategory.OTHER], Decimal("0.00"), 1)
         order.append(BucketCategory.OTHER)
 
+    # Resolve final names and build specs list.
+    specs: list[tuple[str, Decimal, BucketCategory]] = []
+    for cat in order:
+        raw_name, alloc, count = merged[cat]
+        name = CATEGORY_LABELS.get(cat, cat.value.title()) if count > 1 else raw_name
+        specs.append((name, alloc, cat))
+
+    # If allocations exceed the budget, scale them down proportionally.
+    # Under-allocation is allowed (unallocated remainder is intentional).
+    # Over-allocation creates phantom money, so we correct it.
+    total_requested = sum(alloc for _, alloc, _ in specs)
+    if total_requested > trip.total_budget:
+        scale = trip.total_budget / total_requested
+        scaled = [_round(alloc * scale) for _, alloc, _ in specs]
+        # Absorb rounding drift into the largest non-emergency bucket.
+        drift = trip.total_budget - sum(scaled)
+        if drift != 0:
+            largest_idx = max(
+                range(len(specs)),
+                key=lambda i: scaled[i] if specs[i][2] != BucketCategory.EMERGENCY else Decimal("0"),
+            )
+            scaled[largest_idx] = _round(scaled[largest_idx] + drift)
+        specs = [(name, scaled[i], cat) for i, (name, _, cat) in enumerate(specs)]
+
     created: list[Bucket] = []
-    for idx, category in enumerate(order):
-        raw_name, allocated, count = merged[category]
-        name = CATEGORY_LABELS.get(category, category.value.title()) if count > 1 else raw_name
+    for idx, (name, allocated, category) in enumerate(specs):
         bucket = Bucket(
             trip_id=trip.id,  # type: ignore[arg-type]
             name=name,
@@ -185,3 +209,130 @@ def transfer_between_buckets(
     session.add(target)
     session.flush()
     return source, target
+
+
+# ---------------------------------------------------------------------------
+# Smart redistribution
+# ---------------------------------------------------------------------------
+
+@dataclass
+class RedistributionMove:
+    from_bucket_id: int
+    from_bucket_name: str
+    to_bucket_id: int
+    to_bucket_name: str
+    amount: Decimal
+
+
+@dataclass
+class RedistributionPlan:
+    needy_buckets: list[BucketSummary]
+    proposed_moves: list[RedistributionMove]
+    has_suggestions: bool
+
+
+# Donor weight overrides by spending style.
+# Lower weight = less likely to be tapped; 0.0 = never a donor.
+_DONOR_WEIGHTS: dict[SpendingStyle, dict[BucketCategory, float]] = {
+    SpendingStyle.BUDGET: {
+        BucketCategory.FOOD: 0.3,
+        BucketCategory.ACCOMMODATION: 0.3,
+    },
+    SpendingStyle.BALANCED: {},
+    SpendingStyle.COMFORTABLE: {
+        BucketCategory.SHOPPING: 1.5,
+        BucketCategory.ACTIVITIES: 1.5,
+    },
+}
+
+_MIN_MOVE = Decimal("5.00")
+_DONOR_CAP_RATIO = Decimal("0.50")  # never take more than 50 % of a donor's remaining
+
+
+def compute_redistribution_suggestions(
+    session: Session,
+    trip: Trip,
+    low_bucket_id: int | None = None,
+) -> RedistributionPlan:
+    """Analyse bucket state and propose fund transfers to top up low buckets.
+
+    Emergency bucket is always protected.  Donor selection and weighting
+    respect the trip's spending_style.
+    """
+    from . import trip_service  # local import to avoid circular dependency
+
+    dashboard = trip_service.build_dashboard(session, trip)
+    summaries = dashboard.buckets
+
+    # Identify needy buckets (≥ 80 % spent, non-zero allocation).
+    needy = [
+        s for s in summaries
+        if s.bucket.allocated > 0
+        and s.percent_spent >= 80
+        and (low_bucket_id is None or s.bucket.id == low_bucket_id)
+    ]
+
+    if not needy:
+        return RedistributionPlan(needy_buckets=[], proposed_moves=[], has_suggestions=False)
+
+    # Identify donor buckets (< 50 % spent, not emergency, remaining > minimum).
+    style = trip.spending_style
+    weight_overrides = _DONOR_WEIGHTS.get(style, {})
+
+    donors = [
+        s for s in summaries
+        if s.bucket.category != BucketCategory.EMERGENCY
+        and s.percent_spent < 50
+        and s.remaining > _MIN_MOVE
+        and s.bucket.id not in {n.bucket.id for n in needy}
+    ]
+
+    if not donors:
+        return RedistributionPlan(needy_buckets=needy, proposed_moves=[], has_suggestions=False)
+
+    # Pre-compute weighted remaining for each donor.
+    donor_weights = {
+        s.bucket.id: s.remaining * Decimal(str(weight_overrides.get(s.bucket.category, 1.0)))
+        for s in donors
+    }
+    total_weight = sum(donor_weights.values())
+
+    moves: list[RedistributionMove] = []
+
+    # Track how much we've already committed to take from each donor.
+    committed: dict[int, Decimal] = {s.bucket.id: Decimal("0.00") for s in donors}
+
+    for needy_summary in needy:
+        # Top-up target: bring needy bucket back to 60 % spent.
+        target_remaining = (needy_summary.bucket.allocated * Decimal("0.40")).quantize(_TWO_PLACES)
+        needed = max(Decimal("0.00"), target_remaining - needy_summary.remaining)
+
+        if needed < _MIN_MOVE:
+            continue
+
+        if total_weight == 0:
+            break
+
+        # Distribute `needed` proportionally across donors.
+        for donor_summary in donors:
+            did = donor_summary.bucket.id
+            share = _round(needed * donor_weights[did] / total_weight)
+            # Cap at 50 % of donor's remaining minus already committed.
+            available = _round(donor_summary.remaining * _DONOR_CAP_RATIO) - committed[did]
+            contribution = min(share, available)
+            if contribution < _MIN_MOVE:
+                continue
+            committed[did] = committed[did] + contribution
+            moves.append(RedistributionMove(
+                from_bucket_id=did,
+                from_bucket_name=donor_summary.bucket.name,
+                to_bucket_id=needy_summary.bucket.id,
+                to_bucket_name=needy_summary.bucket.name,
+                amount=contribution,
+            ))
+
+    return RedistributionPlan(
+        needy_buckets=needy,
+        proposed_moves=moves,
+        has_suggestions=bool(moves),
+    )
