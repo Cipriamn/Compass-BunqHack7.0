@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { getDashboard } from "../api/trips";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { getDashboard, syncTransactions } from "../api/trips";
 import { ApiError } from "../api/client";
 import type { TripDashboard as Dashboard } from "../types";
 import BudgetBucketCard from "./BudgetBucketCard";
@@ -13,6 +13,7 @@ interface Props {
 }
 
 export default function TripDashboard({ tripId }: Props) {
+  const queryClient = useQueryClient();
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["trip", tripId, "dashboard"],
     queryFn: () => getDashboard(tripId),
@@ -24,6 +25,13 @@ export default function TripDashboard({ tripId }: Props) {
       window.location.hash = "";
     }
   }, [error]);
+
+  // Auto-sync bunq transactions on mount (idempotent — deduplicates on bunq_payment_id).
+  useEffect(() => {
+    syncTransactions(tripId, { limit: 50 })
+      .then(() => queryClient.invalidateQueries({ queryKey: ["trip", tripId, "dashboard"] }))
+      .catch(() => {});
+  }, [tripId, queryClient]);
 
   if (isLoading) {
     return <div className="card">Loading dashboard…</div>;
@@ -41,7 +49,9 @@ export default function TripDashboard({ tripId }: Props) {
 
   const dashboard: Dashboard = data;
   const { trip, buckets } = dashboard;
-  const hasBuckets = buckets.length > 0;
+  // Only show buckets that have a non-zero allocation — filters agent-memory orphans.
+  const activeBuckets = buckets.filter((b) => Number(b.bucket.allocated) > 0);
+  const hasBuckets = activeBuckets.length > 0;
 
   return (
     <div className="space-y-6">
@@ -59,11 +69,11 @@ export default function TripDashboard({ tripId }: Props) {
       {hasBuckets ? (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {buckets.map((b) => (
-              <BudgetBucketCard key={b.bucket.id} summary={b} currency={trip.currency} />
+            {activeBuckets.map((b) => (
+              <BudgetBucketCard key={b.bucket.id} tripId={tripId} summary={b} currency={trip.currency} />
             ))}
           </div>
-          <BucketEditor tripId={tripId} buckets={buckets} currency={trip.currency} />
+          <BucketEditor tripId={tripId} buckets={activeBuckets} currency={trip.currency} />
         </>
       ) : (
         <div className="card text-sm text-bunq/70">

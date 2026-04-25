@@ -112,7 +112,6 @@ def test_upload_hint_extracts_destination_and_dates(client, tmp_path):
     assert statuses["destination"] == "answered"
     assert statuses["dates"] == "answered"
 
-
 def test_pdf_upload_extracts_text_facts(client, tmp_path):
     import fitz
 
@@ -147,3 +146,51 @@ def test_pdf_upload_extracts_text_facts(client, tmp_path):
     assert payload["trip"]["start_date"] == "2026-05-10"
     assert payload["trip"]["end_date"] == "2026-05-15"
     assert float(payload["trip"]["total_budget"]) == 1400
+
+
+def test_per_category_allocation_sums_to_total_and_builds_buckets(client):
+    """'100 EUR to hotels and 50 to food' → total budget 150, empty buckets created."""
+    trip_id = _new_trip(client)
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "I want to allocate 100 EUR to hotels and 50 to food"},
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert float(payload["trip"]["total_budget"]) == 150
+    buckets = client.get(f"/api/trips/{trip_id}/buckets").json()
+    assert len(buckets) == 7
+    # Buckets are created empty — user allocates explicitly via agent or editor.
+    assert all(float(b["allocated"]) == 0 for b in buckets)
+
+
+def test_account_id_not_extracted_as_budget(client):
+    """'link my bunq account 3620668' must not overwrite the budget."""
+    trip_id = _new_trip(client)
+    # Set a real budget first.
+    client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "Budget is 200 EUR"},
+    )
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "link my bunq account 3620668"},
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert float(payload["trip"]["total_budget"]) == 200
+    assert "3620668" not in payload["assistant_message"]["content"]
+
+
+def test_budget_set_triggers_buckets_without_full_checklist(client):
+    """Buckets are created as soon as a budget is provided, even with pending items."""
+    trip_id = _new_trip(client)
+    resp = client.post(
+        f"/api/trips/{trip_id}/agent/chat",
+        data={"message": "Total budget 300 EUR"},
+    )
+    assert resp.status_code == 200, resp.text
+    buckets = client.get(f"/api/trips/{trip_id}/buckets").json()
+    assert len(buckets) == 7
+    # All start at zero — user allocates via agent or bucket editor.
+    assert all(float(b["allocated"]) == 0 for b in buckets)

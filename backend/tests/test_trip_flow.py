@@ -43,13 +43,12 @@ def test_full_chat_flow_builds_buckets(client):
     assert payload["trip"]["companions"] == 2
     assert payload["trip"]["spending_style"] == "balanced"
 
-    # Buckets were built as part of the same turn
+    # Buckets were built as part of the same turn (empty by default).
     buckets = client.get(f"/api/trips/{trip_id}/buckets").json()
     assert len(buckets) == 7
-    total = sum(float(b["allocated"]) for b in buckets)
-    assert abs(total - 1200) < 0.05
+    assert all(float(b["allocated"]) == 0 for b in buckets)
 
-    # Dashboard has buckets + alerts empty
+    # Dashboard shows all buckets; remaining equals full budget (nothing allocated yet).
     dash = client.get(f"/api/trips/{trip_id}/dashboard").json()
     assert len(dash["buckets"]) == 7
     assert dash["total_spent"] == "0.00"

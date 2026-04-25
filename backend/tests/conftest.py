@@ -14,6 +14,7 @@ from sqlmodel import Session, SQLModel, create_engine
 from sqlalchemy.pool import StaticPool
 
 from app import database
+from app.agent.planner_agent import reset_planner_agent
 from app.config import reload_settings
 from app.integrations import bunq_client as real_bunq
 from app.integrations.bunq_mock_client import BunqMockClient
@@ -46,15 +47,18 @@ def _isolate_env(monkeypatch, tmp_path, engine):
         "BUNQ_CONTEXT_FILE",
         "BUNQ_ENVIRONMENT",
         "DATABASE_URL",
-        "AGENT_PROVIDER",
-        "ANTHROPIC_API_KEY",
-        "OPENAI_API_KEY",
     ):
         monkeypatch.delenv(var, raising=False)
+    # Force rule-based agent — override .env values so pydantic-settings
+    # doesn't pick up a real key from the file even after delenv.
+    monkeypatch.setenv("AGENT_PROVIDER", "rules")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
     # Tests must never hit the real bunq sandbox-user-person endpoint.
     monkeypatch.setenv("BUNQ_AUTO_PROVISION_SANDBOX", "false")
     reload_settings()
+    reset_planner_agent()  # ensure the rule-based agent is used (no LLM key in env)
     # Patch the database module to use the in-memory engine.
     database._engine = engine  # type: ignore[attr-defined]
     # Always use the mock bunq client in tests.
@@ -62,6 +66,7 @@ def _isolate_env(monkeypatch, tmp_path, engine):
     yield
     database.reset_engine()
     real_bunq.set_bunq_client(None)
+    reset_planner_agent()
     reload_settings()
 
 

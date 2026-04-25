@@ -32,7 +32,7 @@ from ..config import Settings, get_settings
 from ..models import Trip
 from ..schemas import Checklist
 from ..tools import budget_tools, transaction_tools, trip_tools
-from . import agent_state, checklist as cl, extractors, prompts
+from . import agent_state, checklist as cl, extractors, memory as mem, prompts
 from .planner_agent import AgentTurn, PlannerAgent
 
 logger = logging.getLogger(__name__)
@@ -66,7 +66,10 @@ Your job:
 
 3. Once the required checklist items are set (destination, dates,
    total_budget, companions, spending_style), call `build_buckets` to
-   propose an allocation, then show the user the result.
+   create the buckets. Buckets start empty — only allocate amounts the
+   user has explicitly mentioned (e.g. "€200 on hotels"). Use
+   `move_between_buckets` to assign those amounts. Ask the user how
+   they want to split anything that remains unallocated.
 
 4. Handle in-trip requests during the dashboard phase:
    - "Can I afford €X for Y?" → call `afford_check`.
@@ -295,6 +298,32 @@ _TOOL_SCHEMAS: list[dict[str, Any]] = [
             "required": ["amount"],
         },
     },
+    {
+        "name": "update_trip_notes",
+        "description": (
+            "Write or replace the agent's persistent notes about this trip. "
+            "Call this after learning new facts to maintain an up-to-date, "
+            "destination-aware summary: where the user is going, when, budget "
+            "breakdown by category, travel style, key planned expenses, and anything "
+            "else worth remembering. These notes persist across turns and are shown "
+            "back to you in future turns."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "notes": {
+                    "type": "string",
+                    "description": (
+                        "Freeform markdown. Example: 'Trip to Barcelona May 10–15, "
+                        "solo, balanced style. Budget €1200 — hotels €400, food €200, "
+                        "transport €150, activities €200, emergency €120 (10%). "
+                        "Pre-paid: flight €180. Wants to visit Sagrada Família.'"
+                    ),
+                },
+            },
+            "required": ["notes"],
+        },
+    },
 ]
 
 
@@ -336,7 +365,13 @@ class AnthropicPlannerAgent:
         extra_text: str = "",
         today: date | None = None,
     ) -> AgentTurn:
+        logger.info(
+            "AnthropicPlannerAgent.respond: has_key=%s trip_id=%s",
+            self._settings.has_anthropic_credentials(),
+            trip.id,
+        )
         if not self._settings.has_anthropic_credentials():
+            logger.warning("No ANTHROPIC_API_KEY — falling back to rule-based agent.")
             return self._fallback.respond(
                 session, trip, user_text, extra_text=extra_text, today=today
             )
@@ -349,6 +384,7 @@ class AnthropicPlannerAgent:
                 "Claude agent failed (%s: %s) — falling back to rule-based extractor.",
                 type(exc).__name__,
                 exc,
+                exc_info=True,
             )
             return self._fallback.respond(
                 session, trip, user_text, extra_text=extra_text, today=today
@@ -373,7 +409,7 @@ class AnthropicPlannerAgent:
         # Single user turn carrying the trip state + checklist + input.
         # No cross-turn history on purpose — checklist + trip state already
         # serve as durable memory across turns.
-        body = _build_user_turn(trip, checklist, user_text, extra_text)
+        body = _build_user_turn(session, trip, checklist, user_text, extra_text)
 
         messages: list[dict[str, Any]] = [{"role": "user", "content": body}]
         actions: list[dict[str, Any]] = []
@@ -450,44 +486,53 @@ class AnthropicPlannerAgent:
 
 
 def _build_user_turn(
-    trip: Trip, checklist: Checklist, user_text: str, extra_text: str
+    session: Any,
+    trip: Trip,
+    checklist: Checklist,
+    user_text: str,
+    extra_text: str,
 ) -> str:
-    """Compose a single user-message body: trip state + checklist + input."""
-    state_lines = [
-        f"- id: {trip.id}",
-        f"- name: {trip.name}",
-        f"- destination: {trip.destination or '(not set)'}",
-        f"- dates: {trip.start_date or '(?)'} → {trip.end_date or '(?)'}",
-        f"- total_budget: {trip.total_budget if trip.total_budget is not None else '(not set)'} {trip.currency}",
-        f"- spending_style: {trip.spending_style.value}",
-        f"- companions: {trip.companions}" + (f" ({trip.companions_note})" if trip.companions_note else ""),
-        f"- emergency_buffer_pct: {trip.emergency_buffer_pct}",
-        f"- bunq_account_linked: {'yes' if trip.bunq_account_id else 'no'}",
-        f"- buckets_built: {'yes' if trip.buckets else 'no'}",
-    ]
+    """Compose the user-message body: trip brief + history summary + input."""
+    brief = mem.build_brief(session, trip)
+
     checklist_lines = [
         f"- [{'x' if i.status == 'answered' else ' '}] {i.label}: {i.value or '—'}"
         for i in checklist.items
     ]
 
-    parts = [
-        "CURRENT TRIP STATE",
-        "\n".join(state_lines),
-        "",
-        "CHECKLIST",
-        "\n".join(checklist_lines),
-        "",
-    ]
+    # Load conversation history and compress if needed.
+    from sqlmodel import select as sq_select
+    from ..models import AgentMessage
+    messages = session.exec(
+        sq_select(AgentMessage)
+        .where(AgentMessage.trip_id == trip.id)
+        .order_by(AgentMessage.created_at)
+    ).all()
+    summary, recent_messages = mem.get_llm_context(session, trip, list(messages))
+
+    parts: list[str] = [brief.to_prompt_block(), ""]
+
+    parts += ["CHECKLIST", "\n".join(checklist_lines), ""]
+
+    if summary:
+        parts += ["CONVERSATION SUMMARY (earlier turns, compressed)", summary, ""]
+
+    if recent_messages:
+        history_lines = []
+        for m in recent_messages:
+            role = m.role.upper()
+            content = m.content.strip()[:400]
+            history_lines.append(f"[{role}] {content}")
+        parts += ["RECENT CONVERSATION", "\n".join(history_lines), ""]
+
     if extra_text:
-        parts.extend(
-            [
-                "ATTACHED DOCUMENT TEXT (extracted from uploaded files)",
-                extra_text.strip()[:4000],
-                "",
-            ]
-        )
-    parts.append("USER MESSAGE")
-    parts.append(user_text.strip() or "(no text — files only)")
+        parts += [
+            "ATTACHED DOCUMENT TEXT",
+            extra_text.strip()[:4000],
+            "",
+        ]
+
+    parts += ["USER MESSAGE", user_text.strip() or "(no text — files only)"]
     return "\n".join(parts)
 
 
@@ -517,6 +562,8 @@ def _execute_tool(name: str, args: dict[str, Any], trip_id: int) -> dict[str, An
             return transaction_tools.afford_check(trip_id, **args)
         if name == "simulate_spend":
             return transaction_tools.simulate_spend(trip_id, **args)
+        if name == "update_trip_notes":
+            return trip_tools.update_trip_notes(trip_id, **args)
         return {
             "ok": False,
             "error_code": "unknown_tool",

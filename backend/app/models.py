@@ -174,6 +174,10 @@ class AgentSession(SQLModel, table=True):
         default='{"items": []}',
         description="Serialised Checklist model.",
     )
+    # Agent-maintained notes about the trip — destination-aware, updated each turn.
+    trip_notes: Optional[str] = Field(default=None)
+    # Compressed summary of conversation history (replaces old messages when > 10k chars).
+    context_summary: Optional[str] = Field(default=None)
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
 

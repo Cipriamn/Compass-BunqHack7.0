@@ -45,6 +45,18 @@ _AMOUNT_RE = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
+# Matches "N [currency?] to/for/on [word]" — signals a per-category allocation.
+# Used to sum multiple category amounts into a total budget.
+_ALLOC_RE = re.compile(
+    r"""
+    (?:€|\$|£)?                                          # optional prefix symbol
+    (?P<value>\d+(?:[.,]\d+)?)                           # numeric amount
+    \s*(?:€|\$|£|usd|eur|gbp|euros?|dollars?)?          # optional suffix currency
+    \s+(?:to|for|on)\s+\w+                              # "to hotels", "for food", etc.
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+
 _ISO_DATE_RE = re.compile(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b")
 _RANGE_SLASH_RE = re.compile(
     r"\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\s*(?:to|-|–)\s*"
@@ -226,16 +238,52 @@ def _safe_date(*parts: int) -> date | None:
 def _extract_budget(text: str) -> tuple[Decimal | None, str | None]:
     """Pick the most budget-looking amount in the text.
 
-    Strategy: prefer amounts that explicitly have a currency symbol/code
-    next to them; otherwise fall back to the largest plain number in a
-    budget-like context (>= 50). We skip bare 4-digit years (1900–2100)
-    to avoid misreading dates.
+    Strategy:
+    1. If the user provides multiple "N to/for category" amounts (e.g.
+       "100 EUR to hotels and 50 to food"), sum them — that's the total.
+    2. Otherwise prefer amounts with an explicit currency symbol/code.
+    3. Fall back to the largest plain number >= 50 that isn't a year.
+
+    Also skips numbers that look like account IDs (preceded by "account").
     """
+    # --- Phase 1: per-category allocation summing -----------------------
+    alloc_values: list[Decimal] = []
+    for am in _ALLOC_RE.finditer(text):
+        raw = am.group("value")
+        if not raw:
+            continue
+        cleaned = (
+            raw.replace(",", ".")
+            if raw.count(",") == 1 and raw.count(".") == 0 and len(raw.split(",")[1]) <= 2
+            else raw.replace(",", "")
+        )
+        try:
+            alloc_values.append(Decimal(cleaned))
+        except Exception:
+            continue
+    if len(alloc_values) >= 2:
+        total = sum(alloc_values)
+        if total >= 50:
+            # Pick up any currency token from the text.
+            alloc_currency: str | None = None
+            for am in _AMOUNT_RE.finditer(text):
+                ct = (am.group("currency1") or am.group("currency2") or "").lower().strip()
+                c = _CURRENCY_NORMALISE.get(ct)
+                if c:
+                    alloc_currency = c
+                    break
+            return total, alloc_currency
+
+    # --- Phase 2: normal single-amount extraction -----------------------
     best_with_currency: tuple[Decimal, str] | None = None
     best_plain: Decimal | None = None
     for m in _AMOUNT_RE.finditer(text):
         raw = m.group("value")
         if not raw:
+            continue
+        # Skip numbers immediately preceded by "account" — likely an ID.
+        ctx_before = text[max(0, m.start() - 25) : m.start()].lower()
+        if re.search(r"\baccount\s*$", ctx_before.rstrip()):
             continue
         cleaned = (
             raw.replace(",", ".")
@@ -342,6 +390,9 @@ def _extract_paid_expense(text: str) -> dict[str, Any] | None:
 
 def _extract_planned_expense(text: str) -> dict[str, Any] | None:
     lowered = text.lower()
+    # "allocate X to Y" is budget-setting, not a planned expense.
+    if "allocat" in lowered:
+        return None
     markers = ("planned", "plan to", "want to", "would like to", "tickets for", "museum")
     if not any(m in lowered for m in markers):
         return None
