@@ -4,6 +4,23 @@ import { getChecklist, getMessages, sendChat } from "../api/agent";
 import type { AgentMessage, Checklist, Trip } from "../types";
 import UploadDropzone from "./UploadDropzone";
 
+function MicIcon() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+      <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+    </svg>
+  );
+}
+
+function StopIcon() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M6 6h12v12H6z"/>
+    </svg>
+  );
+}
+
 interface Props {
   tripId: number;
   embedded?: boolean;
@@ -44,7 +61,11 @@ export default function TripAgentChat({
   const [files, setFiles] = useState<File[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
 
   const messagesQuery = useQuery({
     queryKey: ["trip", tripId, "messages"],
@@ -68,6 +89,45 @@ export default function TripAgentChat({
     ],
     [],
   );
+
+  const startRecording = async () => {
+    setRecordingError(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setRecordingError("Microphone not supported in this browser.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/ogg";
+      const recorder = new MediaRecorder(stream, { mimeType });
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        const blob = new Blob(audioChunksRef.current, { type: mimeType });
+        const ext = mimeType === "audio/webm" ? "webm" : "ogg";
+        const file = new File([blob], `voice_recording.${ext}`, { type: mimeType });
+        setFiles((curr) => [...curr, file]);
+        stream.getTracks().forEach((t) => t.stop());
+      };
+
+      recorder.start();
+      setIsRecording(true);
+    } catch {
+      setRecordingError("Microphone access denied.");
+    }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current?.state === "recording") {
+      mediaRecorderRef.current.stop();
+    }
+    setIsRecording(false);
+  };
 
   const send = async () => {
     if (!message.trim() && files.length === 0) return;
@@ -153,6 +213,14 @@ export default function TripAgentChat({
         )}
 
         {error && <div className="text-xs text-bunq-danger">{error}</div>}
+        {recordingError && <div className="text-xs text-bunq-danger">{recordingError}</div>}
+
+        {isRecording && (
+          <div className="flex items-center gap-2 text-xs text-red-400">
+            <span className="inline-block w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+            Recording… tap stop when done
+          </div>
+        )}
 
         <div className="flex gap-2">
           <textarea
@@ -168,13 +236,28 @@ export default function TripAgentChat({
               }
             }}
           />
-          <button
-            className="btn-primary self-end px-5 py-2.5 text-sm"
-            onClick={send}
-            disabled={pending}
-          >
-            {pending ? "…" : "Send"}
-          </button>
+          <div className="flex flex-col gap-2 self-end">
+            <button
+              type="button"
+              title={isRecording ? "Stop recording" : "Record voice message"}
+              className={`flex items-center justify-center w-10 h-10 rounded-xl border transition-colors ${
+                isRecording
+                  ? "bg-red-500/20 border-red-500/60 text-red-400 hover:bg-red-500/30"
+                  : "bg-white/[0.04] border-white/10 text-white/50 hover:text-white hover:border-white/20"
+              }`}
+              onClick={isRecording ? stopRecording : startRecording}
+              disabled={pending}
+            >
+              {isRecording ? <StopIcon /> : <MicIcon />}
+            </button>
+            <button
+              className="btn-primary px-5 py-2.5 text-sm"
+              onClick={send}
+              disabled={pending || isRecording}
+            >
+              {pending ? "…" : "Send"}
+            </button>
+          </div>
         </div>
         <div className="text-[10px] text-white/20 text-right">Cmd/Ctrl + Enter to send</div>
       </div>
