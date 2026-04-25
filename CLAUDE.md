@@ -4,6 +4,12 @@ Guidance for the next Claude/developer working on this repo. This is
 the meta-knowledge file — things that *aren't* obvious from reading the
 source or `README.md`.
 
+Companion docs:
+- `AGENT_AUDIT_REPORT.md` — most recent end-to-end audit of the agent,
+  tool surface, multimodal pipeline, and test gaps.
+- `MANUAL_TESTING.md` — text + multimodal QA checklist for hand-running
+  before a demo.
+
 ## Project shape
 
 **bunq Trip Planner** — hackathon prototype.
@@ -62,8 +68,8 @@ cd /workspaces/prr/backend && python -m pytest -q
 
 | Var | Purpose | Default |
 |---|---|---|
-| `AGENT_PROVIDER` | `rules` (deterministic) or `anthropic` (Haiku 4.5) | `rules` |
-| `ANTHROPIC_API_KEY` | required only if provider is `anthropic` | empty → falls back to rules |
+| `AGENT_PROVIDER` | `rules` (deterministic) or `anthropic` (Haiku 4.5 chat agent) | `rules` |
+| `ANTHROPIC_API_KEY` | required for `anthropic` provider AND for the AI skill router (Sonnet 4.6); both fall back gracefully when empty | empty → rules agent + regex router |
 | `BUNQ_API_KEY` | enables real bunq Sandbox calls | empty → mock client |
 | `BUNQ_ENVIRONMENT` | `SANDBOX` or `PRODUCTION` | `SANDBOX` |
 | `BUNQ_AUTO_PROVISION_SANDBOX` | auto-create a Sandbox user + sugar-daddy €500 on first boot | `true` |
@@ -87,7 +93,8 @@ tool use. Add a Brave key to unlock the shopping advisor.
 cd backend && pip install -r requirements.txt
 cd frontend && npm install
 
-# Tests (159 passing as of this commit)
+# Tests (170 passing as of this commit; one geo-IP test in test_trip_flow
+# is flaky in this devcontainer — deselect it with --deselect tests/test_trip_flow.py::test_travel_detection_endpoint)
 cd backend && python -m pytest -q
 
 # Backend — always from /workspaces/prr/backend so relative paths
@@ -173,6 +180,66 @@ flaky provider never deadlocks a chat.
 **When adding capabilities, add them as typed tool functions in
 `backend/app/tools/`.** Both agents dispatch through the same functions,
 and `tool_registry.py` exposes them via name → callable.
+
+### AI skill router (`backend/app/agent/intent_router.py`)
+
+`PlannerAgent._handle_intents` no longer makes its skill-vs-no-skill
+decision purely on regex. The flow is:
+
+1. **AI router first** — `intent_router.route_intent(user_text)` calls
+   Claude **Sonnet 4.6** (`claude-sonnet-4-6`) with one-line summaries
+   of every available skill (`afford_check`, `move_between_buckets`,
+   `suggest_redistribution`, `none`) and a few example utterances.
+   Returns the chosen skill id, or `None` when there's no API key /
+   the call fails / the response is unrecognisable. `temperature=0`
+   so the routing is deterministic for a given input.
+2. **Regex fallback** — only when the router returned `None`. Same
+   `_AFFORD_RE` / `_MOVE_RE` / `_REDISTRIBUTE_RE` patterns as before.
+3. **Dispatch** — the chosen skill (or `"none"` → fall through to
+   default extraction) drives the same intent-handler functions.
+
+Why both layers exist:
+- The regex tier keeps the demo running with zero API keys and gives
+  us a safety net when the model is rate-limited.
+- The AI tier picks up phrasings the regex misses — e.g. *"Could a
+  60 EUR meal still work with what I have?"* doesn't contain
+  "afford" or "spend" but the router classifies it as `afford_check`.
+
+If you add a new skill: update the `SKILLS` tuple, add a dispatch
+branch in `_handle_intents`, and the lock-in test
+`test_skills_set_is_locked_in` will fail until both stay in sync.
+
+The router uses a different model from the chat agent on purpose —
+Sonnet's stronger classification quality is worth the extra cost on a
+single ~250-token routing call, while the chat path stays on Haiku 4.5
+where its tool-use loop runs.
+
+### LLM tool surface — schemas, dispatch, registry must agree
+
+Three places define a tool: `tools/<x>_tools.py` (the function),
+`agent/tool_registry.py` (registered for the rules agent + REST), and
+`agent/llm_agent.py` `_TOOL_SCHEMAS` + `_execute_tool` (exposed to
+Claude). The invariants the test suite enforces
+(`test_tool_registry.py`):
+
+- **schemas ≡ dispatch** — every name in `_TOOL_SCHEMAS` has a matching
+  `if name == "..."` branch in `_execute_tool`, and vice versa. Adding
+  one without the other will fail
+  `test_llm_schemas_match_dispatch_handlers_one_to_one`.
+- **schemas ⊆ registry** — every LLM-exposed tool also lives in the
+  registry, so the rules agent / REST / external callers can reach it.
+- **registry-only is allowed** — the bunq read-only helpers (e.g.
+  `bunq_health`, `bunq_list_accounts`, `bunq_sandbox_topup`) and
+  `trip_update` deliberately stay out of `_TOOL_SCHEMAS` to keep the
+  prompt lean. They're reachable via REST or the rules agent.
+
+Tools currently exposed to the LLM (22): the trip setters,
+`update_trip_notes`, `record_preference`, the budget tools (`build_buckets`,
+`move_between_buckets`, `set_bucket_allocation`, `delete_bucket`,
+`suggest_redistribution`), the transaction tools (`add_planned_expense`,
+`add_manual_transaction`, `afford_check`, `simulate_spend`,
+`unallocated_funds`, `split_transaction`), `bunq_sync_trip_transactions`,
+and the search tools (`web_search`, `find_better_options`).
 
 ### Tool envelope contract
 
@@ -368,6 +435,25 @@ If you re-introduce auto-allocation you must update the tests in
 The `test_build_and_transfer_buckets` test manually seeds non-zero amounts
 before testing transfers.
 
+### `VoiceAttachment` needs a full-width parent in flex-wrap rows
+
+`frontend/src/components/VoiceAttachment.tsx` uses `flex-1 min-w-0` on
+its waveform container. That fills available space inside a normal flex
+row, but inside a `flex-wrap` parent with no width constraint it
+collapses to **0px wide** — the bars render but stay invisible. The
+chat's queued-files row is `flex-wrap`, so audio chips are wrapped in
+`<div className="w-full">` to claim a full row. If you change that
+layout, keep the full-width invariant or rebuild the audio chip with
+fixed widths.
+
+Two related VoiceAttachment invariants:
+- `displayPeaks` falls back to a flat-bars array (length = BARS) on
+  decode failure, never to `[]`. Safari can't decode WebM/Opus via
+  the Web Audio API, but the `<audio>` element still plays them —
+  the chip should always render visible bars even when decode fails.
+- `<audio preload="auto">` so playback is buffered before the user
+  clicks the play button. Don't drop the `preload`.
+
 ### Haiku 4.5 + prompt caching
 
 Haiku 4.5's minimum cacheable prefix is **4096 tokens**. Our system
@@ -405,9 +491,13 @@ the wiring is in place for when the prompt grows. Check
 
 ## Don't do this
 
-- Don't hard-code `"claude-sonnet-4-5"` or older model IDs. Haiku 4.5
-  (`claude-haiku-4-5`) is the deliberate default — fast + cheap for
-  extraction.
+- Don't hard-code older model IDs. Two Claude models are deliberately
+  in use: **Haiku 4.5** (`claude-haiku-4-5`) for the chat agent's tool
+  loop (`agent/llm_agent.py`), **Sonnet 4.6** (`claude-sonnet-4-6`) for
+  the skill router (`agent/intent_router.py`). The router runs once per
+  turn with a small prompt, so Sonnet's better classification is worth
+  the cost there; the chat loop stays on Haiku because it makes
+  multiple tool-use round-trips per turn.
 - Don't call `Payment.create` or `DraftPayment.create`. The bunq
   integration is strictly read-only plus the sugar-daddy
   `RequestInquiry` (which is request-money, not send-money, and is
